@@ -297,7 +297,15 @@ export default function RevisionDevolucionesPage() {
                       <td className="px-2 py-2 font-mono text-xs">{dev.numero_devolucion || dev.id.slice(0, 8)}</td>
                       <td className="px-2 py-2 whitespace-nowrap">{fecha(dev.created_at)}</td>
                       <td className="px-2 py-2">{dev.vendedor?.nombre || "—"}</td>
-                      <td className="px-2 py-2 font-medium">{dev.clientes?.nombre || dev.clientes?.razon_social || "—"}</td>
+                      <td className="px-2 py-2">
+                        <div className="font-medium">
+                          {dev.clientes?.codigo_cliente ? `(${dev.clientes.codigo_cliente}) - ` : ""}
+                          {dev.clientes?.nombre || dev.clientes?.razon_social || "—"}
+                        </div>
+                        {(dev.clientes?.direccion || dev.clientes?.localidad) && (
+                          <div className="text-xs text-slate-500">{[dev.clientes?.direccion, dev.clientes?.localidad].filter(Boolean).join(" · ")}</div>
+                        )}
+                      </td>
                       <td className="px-2 py-2 text-right">{dev.items?.length ?? 0}</td>
                       <td className="px-2 py-2 text-right font-bold whitespace-nowrap">{formatCurrency(Number(dev.monto_total || 0))}</td>
                       <td className="px-3 py-2">

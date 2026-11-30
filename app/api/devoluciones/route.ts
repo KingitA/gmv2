@@ -75,7 +75,7 @@ export async function GET(request: NextRequest) {
       .select(
         `
         *,
-        clientes(nombre, razon_social)
+        clientes(nombre, razon_social, codigo_cliente, direccion, localidad)
       `
       )
       .order("created_at", { ascending: false })
