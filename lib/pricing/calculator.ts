@@ -223,8 +223,11 @@ export function calcularPrecioFinal(
 ): ResultadoPrecio {
   // Bonificaciones del cliente, escalonadas sobre el neto (la oferta ya viene
   // incluida en el precio base): primero general, luego viajante.
-  const bonifGeneralPct  = bonif.generalPct  || 0
-  const bonifViajantePct = bonif.viajantePct || 0
+  // Lista Especial (Juan 01/12/2026): NUNCA lleva descuentos, aunque el artículo no
+  // tenga precio especial cargado y caiga al cálculo estándar de la lista.
+  const sinDescuentos = (lista.lista_codigo || "").toLowerCase() === "especial"
+  const bonifGeneralPct  = sinDescuentos ? 0 : bonif.generalPct  || 0
+  const bonifViajantePct = sinDescuentos ? 0 : bonif.viajantePct || 0
   const factorBonif = (1 - bonifGeneralPct / 100) * (1 - bonifViajantePct / 100)
 
   // ─── Lista Especial (Feature 2) ───────────────────────────────────────────

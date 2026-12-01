@@ -49,6 +49,8 @@ export interface PrecioCalculado {
   precioConDescuento: number // precioLista * (1-general/100)*(1-viajante/100), pre-IVA adj
   // Lista Especial: neto fijo + IVA, SIN precio contado (-10%).
   esListaEspecial: boolean
+  /** El renglón va con lista Especial (con o sin precio especial cargado): sin ningún descuento ni contado (Juan 01/12/2026) */
+  listaEspecial: boolean
   ofertaEspecialPct: number         // % de oferta especial (0 si no tiene)
   precioBrutoEspecial: number       // neto ANTES de la oferta especial (para mostrar tachado)
 }
@@ -60,7 +62,7 @@ function sinPrecio(): PrecioCalculado {
   return {
     precioAlCliente: 0, precioNeto: 0, ivaUnitario: 0, ivaIncluido: false, vaEnComprobante: "presupuesto",
     precioLista: 0, bonifGeneralPct: 0, bonifViajantePct: 0, precioConDescuento: 0,
-    esListaEspecial: false, ofertaEspecialPct: 0, precioBrutoEspecial: 0,
+    esListaEspecial: false, listaEspecial: false, ofertaEspecialPct: 0, precioBrutoEspecial: 0,
   }
 }
 
@@ -78,7 +80,9 @@ export function calcularPrecioPedido(
   const esEspecialFijo = (listaDatos.lista_codigo || "").toLowerCase() === "especial" && (articulo.precio_lista_especial || 0) > 0
   if (!esEspecialFijo && !(Number(articulo.precio_base) > 0)) return sinPrecio()
   const datosArticulo = articuloToDatosArticulo(articulo as any, articulo.descuentos)
-  const resultado = calcularPrecioFinal(datosArticulo, listaDatos, metodoFacturacion, bonif)
+  // Lista Especial (Juan 01/12/2026): ni general ni viajante, venga de donde venga
+  const listaEspecial = (listaDatos.lista_codigo || "").toLowerCase() === "especial"
+  const resultado = calcularPrecioFinal(datosArticulo, listaDatos, metodoFacturacion, listaEspecial ? {} : bonif)
 
   // ¿Se aplicó el precio fijo de la Lista Especial? (misma condición que el calculador)
   const esListaEspecial = (listaDatos.lista_codigo || "").toLowerCase() === "especial"
@@ -107,6 +111,7 @@ export function calcularPrecioPedido(
     bonifViajantePct: resultado.bonifViajantePct,
     precioConDescuento: resultado.precioConDescuento,
     esListaEspecial,
+    listaEspecial,
     ofertaEspecialPct,
     precioBrutoEspecial,
   }

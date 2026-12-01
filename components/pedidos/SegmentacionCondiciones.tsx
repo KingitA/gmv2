@@ -155,6 +155,8 @@ function Seccion({
         <div className="space-y-2">
           {rows.map(r => {
             const ofreceEspecial = conEspecial.has(r.ref_id) && !!especialLista
+            // Lista Especial (Juan 01/12/2026): precio fijo, sin ningún descuento ni contado
+            const esEspecial = !!especialLista && r.lista_precio_id === especialLista.id
             return (
               <div key={r.ref_id} className="rounded-lg border border-neutro-200 bg-white p-3 space-y-2.5 shadow-xs">
                 <div className="flex items-center justify-between">
@@ -166,7 +168,11 @@ function Seccion({
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-neutro-600">Lista</label>
-                    <Select value={r.lista_precio_id ?? "__none__"} onValueChange={v => update(r.ref_id, { lista_precio_id: v === "__none__" ? null : v })}>
+                    <Select value={r.lista_precio_id ?? "__none__"} onValueChange={v => update(r.ref_id, {
+                      lista_precio_id: v === "__none__" ? null : v,
+                      // Al pasar a Especial se limpian los descuentos y el contado ya cargados
+                      ...(especialLista && v === especialLista.id ? { dto_general_pct: null, dto_viajante_pct: null, dto_mercaderia_pct: null, contado: null } : {}),
+                    })}>
                       <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Lista" /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="__none__">Hereda (lista del pedido)</SelectItem>
@@ -186,6 +192,9 @@ function Seccion({
                     </Select>
                   </div>
                 </div>
+                {esEspecial ? (
+                  <p className="rounded-md bg-ambar-50 px-2.5 py-1.5 text-xs font-semibold text-ambar-800">Lista especial: precio fijo, sin descuentos</p>
+                ) : (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <DtoInput label="General %"    value={r.dto_general_pct}    onChange={n => update(r.ref_id, { dto_general_pct: n })} />
                   <DtoInput label="Viajante %"   value={r.dto_viajante_pct}   onChange={n => update(r.ref_id, { dto_viajante_pct: n })} />
@@ -202,6 +211,7 @@ function Seccion({
                     </Select>
                   </div>
                 </div>
+                )}
                 <p className="text-xs text-neutro-400">Vacío = hereda lo del pedido / la ficha.</p>
               </div>
             )

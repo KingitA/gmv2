@@ -398,13 +398,18 @@ export async function actualizarDescuentoFinancieroKardex(
 
   const { data: items, error } = await supabase
     .from('kardex')
-    .select('id, precio_unitario_final')
+    .select('id, precio_unitario_final, lista_precio_id')
     .in('comprobante_venta_id', comprobante_ids)
     .eq('tipo_movimiento', 'venta')
 
   if (error || !items?.length) return
 
+  // Lista Especial (Juan 01/12/2026): esos renglones no llevan el 10 % contado
+  const { data: especiales } = await supabase.from('listas_precio').select('id').eq('codigo', 'especial')
+  const idsEspecial = new Set(((especiales || []) as any[]).map((l) => l.id))
+
   for (const item of items) {
+    if (item.lista_precio_id && idsEspecial.has(item.lista_precio_id)) continue
     const monto = round2(Number(item.precio_unitario_final) * 0.10)
     const { error: updErr } = await supabase
       .from('kardex')
