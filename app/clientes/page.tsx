@@ -496,6 +496,9 @@ export default function ClientesPage() {
                   </button>
                 ))}
               </div>
+              {menu("zona", "Zona", "valores", "Zona")}
+              {menu("localidad", "Localidad", "valores", "Localidad")}
+              {menu("viajante", "Viajante", "valores", "Viajante")}
               {menu("tiene_codigo", "Con / sin código", "valores", "Código")}
               {menu("iva", "Condición IVA", "valores", "Condición IVA")}
               {menu("pago", "Condición de pago", "valores", "Pago")}
