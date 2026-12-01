@@ -421,7 +421,7 @@ export async function previewPreciosListas(
         // Especial no tiene contado: es neto fijo + IVA.
         return {
           cc: p.precioAlCliente,
-          contado: p.esListaEspecial ? p.precioAlCliente : round2(p.precioAlCliente * 0.9),
+          contado: p.listaEspecial ? p.precioAlCliente : round2(p.precioAlCliente * 0.9),
         }
       } catch {
         return null

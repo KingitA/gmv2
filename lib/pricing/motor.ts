@@ -155,7 +155,7 @@ export function prepararMotorCliente(insumos: InsumosCliente, overrides: Overrid
         precioNeto: p.precioNeto,
         // Contado = 10% menos (regla de la NC de pago contado).
         // Lista Especial NO tiene precio contado: es neto fijo + IVA.
-        contado: p.esListaEspecial ? p.precioAlCliente : round2(p.precioAlCliente * 0.9),
+        contado: p.listaEspecial ? p.precioAlCliente : round2(p.precioAlCliente * 0.9),
         // precio > neto → el precio mostrado lleva IVA incluido; iguales → sin IVA (presupuesto)
         ivaIncluido: Math.abs(p.precioAlCliente - p.precioNeto) > 0.01,
         especial: p.esListaEspecial ? { bruto: p.precioBrutoEspecial, oferta_pct: p.ofertaEspecialPct } : null,

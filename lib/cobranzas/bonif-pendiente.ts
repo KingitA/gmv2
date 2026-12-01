@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { ncContadoComprobante } from "@/lib/cobranzas/reglas-cobro"
 import { devueltoPorComprobante } from "@/lib/cobranzas/devuelto"
+import { fraccionSinEspecial } from "@/lib/cobranzas/contado-sin-especial"
 
 /**
  * ¿Cuánta NC del 10% contado va a generar ESTE cobro por cada comprobante?
@@ -30,7 +31,7 @@ export async function bonificacionPendientePorComprobante(
   const ids = [...porComp.keys()]
   if (!ids.length) return out
 
-  const [{ data: comps }, { data: ncs }, devuelto] = await Promise.all([
+  const [{ data: comps }, { data: ncs }, devuelto, sinEspecial] = await Promise.all([
     supabase
       .from("comprobantes_venta")
       .select("id, tipo_comprobante, numero_comprobante, total_factura")
@@ -44,13 +45,15 @@ export async function bonificacionPendientePorComprobante(
       .neq("estado_pago", "anulado")
       .ilike("observaciones", "%Bonificación contado%"),
     devueltoPorComprobante(supabase, ids),
+    // Lista Especial (Juan 01/12/2026): esa parte no lleva el 10 %
+    fraccionSinEspecial(supabase, ids),
   ])
   const obsBonif = (ncs || []).map((n: any) => String(n.observaciones || ""))
   for (const c of comps || []) {
     if (!BONIFICABLES.has(c.tipo_comprobante)) continue
     const yaBonificado = obsBonif.some((o) => o.includes(c.numero_comprobante))
     if (yaBonificado) continue
-    out[c.id] = ncContadoComprobante(Math.max(0, (Number(c.total_factura) || 0) - (devuelto.get(c.id) ?? 0)))
+    out[c.id] = ncContadoComprobante(Math.max(0, (Number(c.total_factura) || 0) - (devuelto.get(c.id) ?? 0)) * (sinEspecial.get(c.id) ?? 1))
   }
   return out
 }

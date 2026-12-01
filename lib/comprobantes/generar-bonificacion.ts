@@ -22,6 +22,7 @@
 
 import { SupabaseClient } from "@supabase/supabase-js"
 import { pagoDelComprobante } from "@/lib/comprobantes/condicion-pago-comprobante"
+import { fraccionSinEspecial } from "@/lib/cobranzas/contado-sin-especial"
 import { getBonificacionArticuloId } from "@/lib/articulos/bonificacion"
 import { marcaPagoBonif } from "@/lib/cobranzas/marca-pago"
 import { todayArgentina, nowArgentina } from "@/lib/utils"
@@ -394,9 +395,11 @@ export async function generarBonificacionContado(
     return Math.max(0, Math.min(1, (total - (devuelto.get(c.id) ?? 0)) / total))
   }
   const fraccionBase = fraccionDe
+  // Lista Especial (Juan 01/12/2026): lo vendido con la lista Especial no lleva el 10 %
+  const sinEspecial = await fraccionSinEspecial(supabase, comprobantes.map((c) => c.id))
   const fraccionNeta = (compId: string): number => {
     const c = comprobantes.find((x) => x.id === compId)
-    return fraccionBase(compId) * (c ? factorQuedado(c) : 1)
+    return fraccionBase(compId) * (c ? factorQuedado(c) : 1) * (sinEspecial.get(compId) ?? 1)
   }
 
   // Separar por tipo
