@@ -12,7 +12,7 @@ const art = (id: string, extra: Partial<ArticuloMotor> = {}): ArticuloMotor => (
 })
 const ficha = (filas: CondicionesFicha["filas"]): CondicionesFicha => ({ filas, bonif: { general: {}, viajante: {}, mercaderia: {}, contado: {} }, condProv: [], condMarca: [] })
 const cond = (bonif: CondPedido["bonif"] = null): CondPedido => ({ metodo: "", lista: "", bonif })
-const linea = (a: ArticuloMotor, precio = 1000, especial = false) => ({ art: a, cantidad: 10, precio, especial })
+const linea = (a: ArticuloMotor, precio = 1000, listaEspecial = false) => ({ art: a, cantidad: 10, precio, listaEspecial })
 
 describe("V1 — 10 % contado al finalizar el pedido (#13)", () => {
   it("cliente con contado en la ficha para todo: arranca tildado y el total ya lo descuenta", () => {

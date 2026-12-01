@@ -157,7 +157,7 @@ export function ProveedorPedido({ clienteId, children }: { clienteId: string; ch
     const todo = typeof cond.bonif?.contado_todo === "boolean" ? cond.bonif.contado_todo : null
     const ls = lineas.flatMap((l) => {
       const art = artsMotor.get(l.articuloId)
-      return art && l.precio ? [{ art, cantidad: l.cantidad, precio: l.precio.precio, especial: !!motor.precio(l.articuloId)?.especial }] : []
+      return art && l.precio ? [{ art, cantidad: l.cantidad, precio: l.precio.precio, listaEspecial: !!motor.precio(l.articuloId)?.listaEspecial }] : []
     })
     return { inicial: contadoInicial(ficha, cond), todo, descuento: descuentoContado(ls, ficha, cond) }
   }, [lineas, artsMotor, motor, ficha, cond])
@@ -167,7 +167,8 @@ export function ProveedorPedido({ clienteId, children }: { clienteId: string; ch
   const descuentos = useCallback((id: string): DescuentosArticulo | null => {
     const pr = motor.precio(id)
     const art = artsMotor.get(id)
-    if (!pr || pr.especial || !art) return null
+    // Lista Especial (con o sin precio especial cargado): ningún descuento (Juan 01/12/2026)
+    if (!pr || pr.listaEspecial || !art) return null
     const d = { general: pr.bonifGeneralPct || 0, viajante: pr.bonifViajantePct || 0, mercaderia: mercDe(art) }
     return d.general > 0 || d.viajante > 0 || d.mercaderia > 0 ? d : null
   }, [motor, artsMotor, mercDe])
