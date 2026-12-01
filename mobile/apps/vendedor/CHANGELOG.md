@@ -3,6 +3,10 @@
 Formato: una sección por versión publicada (la agrega `npm run build:apks` con el
 texto de `--notas`). Más nueva arriba.
 
+## v0.4.20 (versionCode 29) — 2026-12-01
+
+- Lista Especial: sin descuentos, sin 10 % contado y sin mercadería bonificada
+
 ## v0.4.19 (versionCode 28) — 2026-11-27
 
 - Rendición única con todos tus códigos; el retiro se descuenta al instante; efectivo y cheques separados de lo virtual; cheques repetidos y datos faltantes marcados en rojo

@@ -59,6 +59,11 @@ describe("Mercadería por cupo: mismos cupos que el servidor", () => {
     const c = cuposDelPedido([{ art: art("A"), cantidad: 1, neto: 1000 }], ficha as never, { ...cond, condProv }, nombres)
     expect(c[0]).toMatchObject({ origen: "prov:P1", nombre: "Proveedor Prov", pct: 8 })
   })
+  it("lista Especial (01/12/2026): el renglón no cae en ningún cupo de mercadería", () => {
+    const condProv = [{ proveedor_id: "P1", lista_precio_id: null, metodo_facturacion: null, dto_general_pct: null, dto_viajante_pct: null, dto_mercaderia_pct: 8 }]
+    expect(cuposDelPedido([{ art: art("A"), cantidad: 1, neto: 1000, listaEspecial: true }], ficha as never, { ...cond, condProv }, nombres)).toEqual([])
+    expect(cuposDelPedido([{ art: art("A"), cantidad: 1, neto: 1000, listaEspecial: true }], ficha as never, cond, nombres)).toEqual([])
+  })
   it("contado de la ficha por segmento = 10", () => {
     expect(ficha.bonif.contado).toEqual({ perf0: 10 })
   })

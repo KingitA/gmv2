@@ -34,12 +34,12 @@ export function MercaderiaCupo() {
   const cupos = useMemo(() => cuposDelPedido(
     p.lineas.filter((l) => !l.fijo && l.precio).flatMap((l) => {
       const art = base.articulos.get(l.articuloId)
-      return art ? [{ art, cantidad: l.cantidad, neto: l.precio!.precioNeto }] : []
+      return art ? [{ art, cantidad: l.cantidad, neto: l.precio!.precioNeto, listaEspecial: !!p.motor.precio(l.articuloId)?.listaEspecial }] : []
     }),
     ficha,
     p.cond,
     { proveedor: (id) => proveedores.find((x) => x.id === id)?.nombre ?? "", marca: (id) => marcaDe.get(id) ?? "" },
-  ), [p.lineas, p.cond, base.articulos, ficha, proveedores, marcaDe])
+  ), [p.lineas, p.cond, p.motor, base.articulos, ficha, proveedores, marcaDe])
 
   if (!cupos.length) return null
   const elegidos = (o: string) => p.cond.mercaderia?.[o] ?? []

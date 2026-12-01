@@ -90,7 +90,7 @@ export interface Cupo {
  * artículos elegidos queda PENDIENTE y no se factura.
  */
 export function cuposDelPedido(
-  lineas: Array<{ art: ArticuloMotor; cantidad: number; neto: number }>,
+  lineas: Array<{ art: ArticuloMotor; cantidad: number; neto: number; listaEspecial?: boolean }>,
   ficha: CondicionesFicha | null,
   cond: CondPedido,
   nombres: { proveedor: (id: string) => string; marca: (id: string) => string },
@@ -103,7 +103,8 @@ export function cuposDelPedido(
   for (const l of lineas) {
     const seg = detectarSegmento(l.art)
     const { cond: c, segKey } = resolverCondSegmento(l.art, condProv, condMarca)
-    const m = resolverMercaderiaItem(c, segKey, bonifPedido, null, ficha.filas as never, seg, false)
+    // Lista Especial: sin ningún descuento, tampoco mercadería (Juan 01/12/2026; = createPedido)
+    const m = resolverMercaderiaItem(c, segKey, bonifPedido, null, ficha.filas as never, seg, !!l.listaEspecial)
     if (!m.origen || !(m.pct > 0)) continue
     const k = cupos.get(m.origen) || { origen: m.origen, nombre: nombreCupo(m.origen, nombres), pct: 0, base: 0, monto: 0 }
     k.pct = Math.max(k.pct, m.pct)
@@ -154,7 +155,7 @@ export function contadoInicial(ficha: CondicionesFicha | null, cond: CondPedido)
 
 /** 10 % de los renglones que van contado (lo que baja el total del pedido). */
 export function descuentoContado(
-  lineas: Array<{ art: ArticuloMotor; cantidad: number; precio: number; especial: boolean }>,
+  lineas: Array<{ art: ArticuloMotor; cantidad: number; precio: number; listaEspecial: boolean }>,
   ficha: CondicionesFicha | null,
   cond: CondPedido,
 ): number {
@@ -164,7 +165,7 @@ export function descuentoContado(
   let d = 0
   for (const l of lineas) {
     const { cond: c } = resolverCondSegmento(l.art, condProv, condMarca)
-    if (resolverContadoItem(c, bonifPedido, (ficha?.filas ?? []) as never, detectarSegmento(l.art), l.especial)) d += l.precio * l.cantidad * 0.1
+    if (resolverContadoItem(c, bonifPedido, (ficha?.filas ?? []) as never, detectarSegmento(l.art), l.listaEspecial)) d += l.precio * l.cantidad * 0.1
   }
   return Math.round(d * 100) / 100
 }

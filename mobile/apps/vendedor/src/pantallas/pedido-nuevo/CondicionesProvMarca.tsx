@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import { numero, parseMonto } from "@gm/formato"
 import type { CondicionMarca, CondicionProveedor, CondicionSegmento } from "@gm/pricing"
 import { useCatalogo, useProveedores } from "../../datos/hooks"
+import { useInsumosBase } from "../../datos/precios"
 
 // Condiciones por PROVEEDOR o MARCA solo para este pedido (= ERP, SegmentacionCondiciones):
 // a la mercadería de ese proveedor/marca se le aplica otra lista, otro método y/o otros
@@ -23,9 +24,18 @@ export function CondicionesProvMarca({ prov, marca, onProv, onMarca, listas, pue
   marca: CondicionMarca[]
   onProv: (v: CondicionProveedor[]) => void
   onMarca: (v: CondicionMarca[]) => void
-  listas: Array<{ id: string; nombre: string }>
+  listas: Array<{ id: string; nombre: string; codigo?: string | null }>
   puedeLista: boolean
 }) {
+  // Lista Especial: no admite ningún descuento ni contado (Juan 01/12/2026). El vendedor no la
+  // puede elegir (catalogos-ficha la saca), pero la oficina sí la deja en la ficha: se mira el
+  // código en las listas de la réplica del motor.
+  const { listas: listasMotor } = useInsumosBase()
+  const esEspecial = (id: string | null) => {
+    if (!id) return false
+    const l = listasMotor.find((x) => x.id === id) ?? listas.find((x) => x.id === id)
+    return (l?.codigo || "").trim().toLowerCase() === "especial"
+  }
   const proveedores = useProveedores()
   const { indice } = useCatalogo()
   const [agregando, setAgregando] = useState<"" | "prov" | "marca">("")
@@ -74,7 +84,9 @@ export function CondicionesProvMarca({ prov, marca, onProv, onMarca, listas, pue
             <button onClick={() => cambiar(f, null)} className="h-9 w-9 shrink-0 rounded-full text-lg text-red-500" aria-label="Quitar condición">✕</button>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <select value={f.lista_precio_id ?? ""} onChange={(e) => cambiar(f, { lista_precio_id: e.target.value || null })} disabled={!puedeLista} className={sel} aria-label="Lista">
+            <select value={f.lista_precio_id ?? ""} onChange={(e) => cambiar(f, esEspecial(e.target.value || null)
+              ? { lista_precio_id: e.target.value, dto_general_pct: null, dto_viajante_pct: null, dto_mercaderia_pct: null, contado: null }
+              : { lista_precio_id: e.target.value || null })} disabled={!puedeLista} className={sel} aria-label="Lista">
               <option value="">Lista del pedido</option>
               {listas.map((l) => <option key={l.id} value={l.id}>{l.nombre}</option>)}
             </select>
@@ -82,6 +94,9 @@ export function CondicionesProvMarca({ prov, marca, onProv, onMarca, listas, pue
               {METODOS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
             </select>
           </div>
+          {esEspecial(f.lista_precio_id) ? (
+            <p className="text-xs font-bold text-violet-700">Lista Especial: sin descuentos ni contado.</p>
+          ) : (
           <div className="grid grid-cols-4 gap-1.5 text-center text-[10px] font-bold uppercase text-gray-400">
             {(["dto_general_pct", "dto_viajante_pct", "dto_mercaderia_pct"] as const).map((k) => (
               <label key={k} className="space-y-0.5">
@@ -96,6 +111,7 @@ export function CondicionesProvMarca({ prov, marca, onProv, onMarca, listas, pue
               </select>
             </label>
           </div>
+          )}
         </div>
       ))}
       {agregando ? (
