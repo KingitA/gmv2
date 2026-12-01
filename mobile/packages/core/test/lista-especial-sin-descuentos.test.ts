@@ -68,3 +68,11 @@ describe("10 % contado del cobro: la parte especial del comprobante no bonifica"
     expect(fraccionSinEspecialDe([{ neto: 500, especial: false }])).toBe(1)
   })
 })
+
+describe("el motor avisa que el renglón va con lista Especial (para la app)", () => {
+  it("listaEspecial true con o sin precio especial; false con otra lista", () => {
+    expect(precioArticuloParaCliente(insumos({ condicionesProveedor: [condEspecial] }), art()).listaEspecial).toBe(true)
+    expect(precioArticuloParaCliente(insumos({ condicionesProveedor: [condEspecial] }), art({ precio_lista_especial: 800 })).listaEspecial).toBe(true)
+    expect(precioArticuloParaCliente(insumos(), art()).listaEspecial).toBe(false)
+  })
+})

@@ -73,6 +73,8 @@ export interface PrecioArticuloCliente {
   contado: number
   ivaIncluido: boolean
   especial: { bruto: number; oferta_pct: number } | null
+  /** Va con lista Especial (con o sin precio especial cargado): sin ningún descuento ni contado (Juan 01/12/2026) */
+  listaEspecial: boolean
   bonifViajantePct: number
   bonifGeneralPct: number
   /** Lista y método efectivamente usados (para guardar en pedidos_detalle). */
@@ -159,6 +161,7 @@ export function prepararMotorCliente(insumos: InsumosCliente, overrides: Overrid
         // precio > neto → el precio mostrado lleva IVA incluido; iguales → sin IVA (presupuesto)
         ivaIncluido: Math.abs(p.precioAlCliente - p.precioNeto) > 0.01,
         especial: p.esListaEspecial ? { bruto: p.precioBrutoEspecial, oferta_pct: p.ofertaEspecialPct } : null,
+        listaEspecial: p.listaEspecial,
         bonifViajantePct: p.bonifViajantePct,
         bonifGeneralPct: p.bonifGeneralPct,
         listaId,
