@@ -14,7 +14,7 @@ export async function GET() {
 
     const { data: pagos, error } = await supabase
       .from("pagos_clientes")
-      .select("id, monto, fecha_pago, forma_pago, clientes(id, nombre), pagos_detalle(tipo_pago, monto, color_cheque, cheque_id, cheque:cheque_id(es_echeq))")
+      .select("id, monto, fecha_pago, forma_pago, clientes(id, nombre), pagos_detalle(tipo_pago, monto, color_cheque, cheque_id)")
       .in("vendedor_id", session.vendedorIds)
       .eq("estado", "pendiente_rendicion")
       .order("fecha_pago", { ascending: true })
@@ -37,6 +37,15 @@ export async function GET() {
       for (const it of items || []) declarados.add(it.pago_id)
     }
     const pagosFiltrados = (pagos || []).filter((p: any) => !declarados.has(p.id))
+
+    // ¿echeq? Se lee aparte: pagos_detalle.cheque_id no tiene clave foránea a cheques, así que
+    // el embed cheque:cheque_id(...) rompía la consulta (PGRST200) y trababa la billetera (03/12).
+    const chequeIds = [...new Set(pagosFiltrados.flatMap((p: any) => (p.pagos_detalle || []).map((d: any) => d.cheque_id).filter(Boolean)))] as string[]
+    const esEcheq = new Set<string>()
+    if (chequeIds.length) {
+      const { data: chs } = await supabase.from("cheques").select("id, es_echeq").in("id", chequeIds)
+      for (const c of chs || []) if ((c as any).es_echeq) esEcheq.add((c as any).id)
+    }
 
     let totalEfectivo = 0
     let totalOtros = 0
@@ -64,7 +73,7 @@ export async function GET() {
         const tipo = (d.tipo_pago || "").toLowerCase()
         const m = Number(d.monto) || 0
         // echeq = virtual (mismo criterio que esDetalleDigital de lib/cobranzas/crear.ts)
-        if (tipo === "cheque" && ((d.color_cheque || "").toUpperCase() === "ECHEQ" || d.cheque?.es_echeq)) {
+        if (tipo === "cheque" && ((d.color_cheque || "").toUpperCase() === "ECHEQ" || (d.cheque_id && esEcheq.has(d.cheque_id)))) {
           if (!d.cheque_id || !echeqsVistos.has(d.cheque_id)) ech.cantidad++
           if (d.cheque_id) echeqsVistos.add(d.cheque_id)
           ech.monto += m
