@@ -5,7 +5,7 @@ import { useState, useEffect, useRef } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, hayListaInvalida } from "@/components/ui/select-buscable"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import {
@@ -382,7 +382,10 @@ export default function ArticulosPage() {
   const FK_TEXTO=["unidad_de_medida","tipo_fraccion"] as const
   const sinVaciosFK=<T extends Record<string,any>>(o:T):T=>{ const r:Record<string,any>={...o}; for(const k of FK_TEXTO) if(k in r && (r[k]===""||r[k]===undefined)) r[k]=null; return r as T }
   const sfa=async()=>{
-    if(!fa) return; setFs(true)
+    if(!fa) return
+    const listaMal=hayListaInvalida()
+    if(listaMal){ toast.error("Hay una lista con un valor que no existe (en rojo). Elegí una opción de la lista."); listaMal.focus(); return }
+    setFs(true)
     const isNew=fa.id==="__new__"
     // SKU: NUNCA repetido (índice único en la base). Se avisa qué artículo lo tiene, también dado de baja.
     const skuN=String(ff.sku||"").trim()
@@ -524,6 +527,8 @@ export default function ArticulosPage() {
 
   const bulkSave = async () => {
     if(sel.size===0||bulkFields.size===0) return
+    const listaMal=hayListaInvalida()
+    if(listaMal){ toast.error("Hay una lista con un valor que no existe (en rojo). Elegí una opción de la lista."); listaMal.focus(); return }
     setBulkSaving(true)
     const updates:Record<string,any>={}
     for(const f of bulkFields) updates[f]=bulkVals[f]??null

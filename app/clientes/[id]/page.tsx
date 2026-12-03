@@ -8,7 +8,7 @@ import { formatDateAR } from "@/lib/utils"
 import { localMatch } from "@/lib/search/local-match"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, hayListaInvalida } from "@/components/ui/select-buscable"
 import { ArrowLeft, Save, Loader2, Store, Truck, Tags, Receipt, Wallet, HandCoins } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Campo, Campos, ConUnidad, FichaCabecera, FichaCuerpo, FichaMeta, FichaPie, FichaSeccion } from "@/components/ficha/ficha"
@@ -392,6 +392,8 @@ export default function ClienteDetailPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    const listaMal = hayListaInvalida()
+    if (listaMal) { alert("Hay una lista con un valor que no existe (en rojo). Elegí una opción de la lista."); listaMal.focus(); return }
     const errCuit = errorCuit(formData.cuit)
     if (errCuit) {
       alert(errCuit)
