@@ -12,6 +12,7 @@
 // físico entran en el acto; transferencias y echeqs quedan pendientes hasta su
 // Confirmar en la fila. Lo decide el servidor (lib/cobranzas/reglas-confirmacion.ts).
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { EntitySearchSelect } from "@/components/search/EntitySearchSelect"
 import { FechaInput } from "@/components/finanzas/fecha-input"
@@ -575,7 +576,7 @@ export function RegistrarCobro({
         </div>
 
         {metodo === "efectivo" && (
-          <select
+          <SelectNativo
             value={cajaId || cajaChicaDefault}
             onChange={(e) => setCajaId(e.target.value)}
             className={inputCls}
@@ -586,11 +587,11 @@ export function RegistrarCobro({
                 → {c.nombre}
               </option>
             ))}
-          </select>
+          </SelectNativo>
         )}
         {metodo === "transferencia" && (
           <>
-            <select
+            <SelectNativo
               value={cuentaBancariaId}
               onChange={(e) => setCuentaBancariaId(e.target.value)}
               className={inputCls}
@@ -602,7 +603,7 @@ export function RegistrarCobro({
                   → {b.nombre}
                 </option>
               ))}
-            </select>
+            </SelectNativo>
             <input
               value={numeroOperacion}
               onChange={(e) => setNumeroOperacion(e.target.value)}

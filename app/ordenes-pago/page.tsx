@@ -1,11 +1,12 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useState, useEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Badge } from "@/components/ui/badge"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select-buscable"
 import { ArrowLeft, Plus, DollarSign, CheckCircle2, FileText, Landmark, Mail, Receipt, Trash2, Undo2 } from "lucide-react"
 import Link from "next/link"
 import { toast } from "sonner"
@@ -326,13 +327,13 @@ export default function OrdenesPagoPage() {
                         {/* Paquete mensual del contador: planilla PDF + TXT SICORE */}
                         <div className="flex items-center gap-2 mt-3 flex-wrap text-sm">
                             <span className="text-muted-foreground">Retenciones para el contador:</span>
-                            <select
+                            <SelectNativo
                                 className="rounded-md border px-2 py-1 text-sm"
                                 value={mesExport}
                                 onChange={e => setMesExport(e.target.value)}
                             >
                                 {mesesExport.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
-                            </select>
+                            </SelectNativo>
                             <a href={`/api/retenciones/export?formato=planilla&desde=${mesExport}-01&hasta=${finDeMes(mesExport)}`} target="_blank" rel="noreferrer">
                                 <Button variant="outline" size="sm">Planilla PDF</Button>
                             </a>

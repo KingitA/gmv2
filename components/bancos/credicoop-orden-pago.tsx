@@ -14,7 +14,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select-buscable"
 import { Textarea } from "@/components/ui/textarea"
 import { AlertTriangle, Ban, CheckCircle2, Clock, Landmark, RefreshCw, Send, XCircle } from "lucide-react"
 import { toast } from "sonner"

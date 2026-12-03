@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import { Search, SlidersHorizontal, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select-buscable'
 import { DateInputAR } from '@/components/ui/date-input-ar'
 import { cn } from '@/lib/utils'
 

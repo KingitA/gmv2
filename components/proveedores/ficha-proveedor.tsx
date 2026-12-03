@@ -17,7 +17,7 @@ import { InputMonto } from '@/components/ui/input-monto'
 import { InputCUIT } from '@/components/ui/input-cuit'
 import { formatCuit } from '@/lib/formato'
 import { normalizarCodigo } from '@/lib/codigos'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select-buscable'
 import { Campo, Campos, ConUnidad, FichaCabecera, FichaCuerpo, FichaMeta, FichaPie, FichaSeccion } from '@/components/ficha/ficha'
 import { PROVINCIAS_ARGENTINA, TIPOS_IVA_DJ, CONDICIONES_PAGO } from '@/lib/constants'
 

@@ -5,6 +5,7 @@
 // Jarvis avisa si un chofer de vacaciones quedó asignado a un viaje.
 // No se borran: se anulan (queda quién la cargó y quién la anuló, en la bitácora).
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useMemo, useState } from "react"
 import { Plus, X } from "lucide-react"
 import { toast } from "sonner"
@@ -89,18 +90,18 @@ export default function AusenciasPage() {
         <p className="mb-2 text-sm font-semibold text-azul-900">Cargar</p>
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-[220px] flex-1 text-xs text-neutro-500">Persona
-            <select value={nueva.usuario_id} onChange={(e) => setNueva({ ...nueva, usuario_id: e.target.value })}
+            <SelectNativo value={nueva.usuario_id} onChange={(e) => setNueva({ ...nueva, usuario_id: e.target.value })}
               className="mt-0.5 block w-full rounded-lg border border-neutro-200 bg-white px-2 py-2 text-sm text-neutro-800">
               <option value="">Elegí…</option>
               {personas.filter((p) => p.activo).map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.roles.length ? ` · ${p.roles.map((r) => ROL[r] ?? r).join(", ")}` : ""}</option>)}
-            </select>
+            </SelectNativo>
           </label>
           <label className="text-xs text-neutro-500">Desde<DateInputAR className="mt-0.5 w-36" value={nueva.desde} onChange={(v) => setNueva({ ...nueva, desde: v, hasta: nueva.hasta || v })} /></label>
           <label className="text-xs text-neutro-500">Hasta (inclusive)<DateInputAR className="mt-0.5 w-36" value={nueva.hasta} min={nueva.desde || undefined} onChange={(v) => setNueva({ ...nueva, hasta: v })} /></label>
           <label className="text-xs text-neutro-500">Tipo
-            <select value={nueva.tipo} onChange={(e) => setNueva({ ...nueva, tipo: e.target.value })} className="mt-0.5 block rounded-lg border border-neutro-200 bg-white px-2 py-2 text-sm text-neutro-800">
+            <SelectNativo value={nueva.tipo} onChange={(e) => setNueva({ ...nueva, tipo: e.target.value })} className="mt-0.5 block rounded-lg border border-neutro-200 bg-white px-2 py-2 text-sm text-neutro-800">
               {Object.entries(TIPO).map(([k, t]) => <option key={k} value={k}>{t}</option>)}
-            </select>
+            </SelectNativo>
           </label>
           <label className="min-w-[180px] flex-1 text-xs text-neutro-500">Nota (opcional)
             <input value={nueva.nota} onChange={(e) => setNueva({ ...nueva, nota: e.target.value })} className="mt-0.5 block w-full rounded-lg border border-neutro-200 px-2 py-2 text-sm" />
@@ -112,10 +113,10 @@ export default function AusenciasPage() {
       <section className="rounded-2xl border bg-white p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm font-semibold text-azul-900">Cargadas (desde hace 30 días)</p>
-          <select value={filtroRol} onChange={(e) => setFiltroRol(e.target.value)} className="rounded-lg border border-neutro-200 bg-white px-2 py-1 text-xs">
+          <SelectNativo value={filtroRol} onChange={(e) => setFiltroRol(e.target.value)} className="rounded-lg border border-neutro-200 bg-white px-2 py-1 text-xs">
             <option value="">Todos</option>
             {roles.map((r) => <option key={r} value={r}>{ROL[r]}</option>)}
-          </select>
+          </SelectNativo>
         </div>
         {visibles.length === 0 ? <p className="text-sm text-neutro-500">No hay ausencias cargadas.</p> : (
           <ul className="divide-y divide-neutro-100">

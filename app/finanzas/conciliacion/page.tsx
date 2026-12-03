@@ -9,7 +9,7 @@ import { ArrowLeft, Landmark, RefreshCw, ExternalLink, Upload, Wand2, ImagePlus 
 import Link from "next/link"
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select"
+} from "@/components/ui/select-buscable"
 import { ImportExtractoDialog } from "@/components/finanzas/import-extracto-dialog"
 import { ActualizarBancoDialog } from "@/components/finanzas/actualizar-banco-dialog"
 import { formatDateAR } from "@/lib/utils"

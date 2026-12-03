@@ -4,6 +4,7 @@
 // fija que hace la cuenta en la base (las mismas funciones que usa Jarvis) y acá solo se
 // muestra y se exporta. No modifica nada.
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import DataTable, { type Column } from '@/components/playroom/DataTable'
@@ -99,10 +100,10 @@ export default function ReportesCompras() {
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-[260px] flex-1 space-y-1">
             <label className={etiqueta}>Reporte</label>
-            <select value={reporteId} onChange={(e) => setReporteId(e.target.value)}
+            <SelectNativo value={reporteId} onChange={(e) => setReporteId(e.target.value)}
               className="h-10 w-full rounded-lg border border-neutro-300 bg-white px-2 text-sm">
               {REPORTES.map((r) => <option key={r.id} value={r.id}>{r.titulo}{r.soloAdmin ? ' (solo administrador)' : ''}</option>)}
-            </select>
+            </SelectNativo>
           </div>
           {def.periodo && (
             <>

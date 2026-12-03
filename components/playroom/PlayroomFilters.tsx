@@ -1,5 +1,6 @@
 'use client'
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { CalendarRange, RefreshCw } from 'lucide-react'
 import { FechaInput } from '@/components/finanzas/fecha-input'
 import { todayArgentina } from '@/lib/utils'
@@ -59,7 +60,7 @@ export default function PlayroomFilters({
 
       <div className="flex items-center gap-2">
         <label className="text-xs text-neutro-500">Comparar vs</label>
-        <select
+        <SelectNativo
           value={filters.comparePeriod}
           onChange={e => set('comparePeriod', e.target.value as PlayroomFiltersState['comparePeriod'])}
           className={selectClass}
@@ -67,7 +68,7 @@ export default function PlayroomFilters({
           <option value="previous">Período anterior</option>
           <option value="year_ago">Mismo período año anterior</option>
           <option value="none">Sin comparativo</option>
-        </select>
+        </SelectNativo>
       </div>
 
       {extras}

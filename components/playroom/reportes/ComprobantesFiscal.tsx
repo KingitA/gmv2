@@ -1,5 +1,6 @@
 'use client'
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useState, useEffect, useMemo } from 'react'
 import KPICard from '@/components/playroom/KPICard'
 import DataTable from '@/components/playroom/DataTable'
@@ -466,13 +467,13 @@ export default function ComprobantesFiscal() {
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-2">
             <label className="text-xs" style={{ color: '#6E7290' }}>Provincia IIBB</label>
-            <select
+            <SelectNativo
               value={provinciaExport}
               onChange={e => setProvinciaExport(e.target.value)}
               style={{ ...inputStyle, paddingRight: 28 }}
             >
               {PROVINCIAS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
-            </select>
+            </SelectNativo>
           </div>
           <button
             onClick={handleCSV}

@@ -15,10 +15,10 @@ import { CheckIcon, ChevronDownIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-type Opcion = { value: string; label: string; disabled?: boolean }
+type Opcion = { value: string; label: string; disabled?: boolean; nodo?: React.ReactNode; grupo?: string }
 
 // ---------- piezas "marcadoras": no dibujan nada, Select las lee ----------
-type TriggerProps = { className?: string; id?: string; size?: 'sm' | 'default'; children?: React.ReactNode; 'aria-invalid'?: boolean }
+type TriggerProps = { className?: string; id?: string; size?: 'sm' | 'default'; children?: React.ReactNode; 'aria-invalid'?: boolean; 'aria-label'?: string; style?: React.CSSProperties; title?: string }
 function SelectTrigger(_: TriggerProps) { return null }
 function SelectValue(_: { placeholder?: string; children?: React.ReactNode }) { return null }
 function SelectContent(_: { className?: string; children?: React.ReactNode; position?: string; align?: string }) { return null }
@@ -39,18 +39,21 @@ function leer(children: React.ReactNode) {
   const opciones: Opcion[] = []
   let trigger: TriggerProps = {}
   let placeholder = ''
+  let grupo: string | undefined
   const visitar = (n: React.ReactNode) => {
     React.Children.forEach(n, (c) => {
       if (!React.isValidElement(c)) return
       const props = c.props as Record<string, any>
       if (c.type === SelectItem) {
-        opciones.push({ value: String(props.value), label: texto(props.children).trim(), disabled: !!props.disabled })
+        opciones.push({ value: String(props.value), label: texto(props.children).trim(), disabled: !!props.disabled, nodo: props.children, grupo })
       } else if (c.type === SelectTrigger) {
         trigger = props as TriggerProps
         visitar(props.children)
       } else if (c.type === SelectValue) {
         placeholder = props.placeholder ?? ''
-      } else if (c.type === SelectLabel || c.type === SelectSeparator) {
+      } else if (c.type === SelectLabel) {
+        grupo = texto(props.children).trim() || undefined
+      } else if (c.type === SelectSeparator) {
         // nada
       } else {
         visitar(props.children) // SelectContent, SelectGroup, fragments
@@ -59,6 +62,14 @@ function leer(children: React.ReactNode) {
   }
   visitar(children)
   return { opciones, trigger, placeholder }
+}
+
+// Las clases de ancho/ubicación del SelectTrigger van a la caja; el resto, a la casilla.
+const DE_CAJA = /^(?:[a-z0-9]+:)*(?:w-|min-w-|max-w-|flex-|shrink|grow|basis-|col-span|row-span|self-|justify-self-|order-|m[trblxy]?-|-m[trblxy]?-)/
+function partirClases(c?: string) {
+  const caja: string[] = [], casilla: string[] = []
+  for (const k of (c || '').split(/\s+/).filter(Boolean)) (DE_CAJA.test(k) ? caja : casilla).push(k)
+  return { caja: caja.join(' '), casilla: casilla.join(' ') }
 }
 
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
@@ -153,28 +164,31 @@ function Select({ value, defaultValue, onValueChange, disabled, name, children }
   }
 
   const mostrado = escrito ?? labelActual
+  const clases = partirClases(trigger.className)
 
   return (
     <PopoverPrimitive.Root open={abierto && !disabled} onOpenChange={(o) => { if (!o) setAbierto(false) }}>
       <PopoverPrimitive.Anchor asChild>
-        <div className="w-full" data-slot="select-buscable">
+        <div className={cn('w-full', clases.caja)} data-slot="select-buscable">
           <div className="relative">
           <input
             ref={inputRef}
             id={trigger.id}
-            name={name}
+            data-nombre={name}
             type="text"
             role="combobox"
             aria-expanded={abierto}
             aria-autocomplete="list"
             aria-invalid={invalido || trigger['aria-invalid'] || undefined}
+            aria-label={trigger['aria-label']}
+            style={trigger.style}
             data-lista-invalida={invalido ? 'true' : undefined}
-            autoComplete="off"
+            autoComplete="gm-sin-autocompletar"
             spellCheck={false}
             disabled={disabled}
             placeholder={placeholder || 'Buscar…'}
             value={mostrado}
-            title={invalido ? 'Elegí una opción de la lista' : undefined}
+            title={invalido ? 'Elegí una opción de la lista' : trigger.title}
             onFocus={(e) => { e.currentTarget.select(); abrir() }}
             onClick={() => { if (!abierto) abrir() }}
             onChange={(e) => { setEscrito(e.target.value); setInvalido(false); setMarcado(0); setAbierto(true) }}
@@ -183,7 +197,7 @@ function Select({ value, defaultValue, onValueChange, disabled, name, children }
             className={cn(
               'border-input placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-lg border bg-white py-2 pr-8 pl-3 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30',
               trigger.size === 'sm' ? 'h-8' : 'h-10',
-              trigger.className,
+              clases.casilla,
               invalido && 'border-destructive ring-destructive/20 ring-[3px] text-destructive',
             )}
           />
@@ -192,6 +206,7 @@ function Select({ value, defaultValue, onValueChange, disabled, name, children }
             aria-hidden
           />
           </div>
+          {name && <input type="hidden" name={name} value={actual} />}
           {invalido && (
             <div className="mt-1 text-xs font-medium text-destructive">No está en la lista: elegí una opción válida.</div>
           )}
@@ -213,8 +228,11 @@ function Select({ value, defaultValue, onValueChange, disabled, name, children }
               <div className="px-2 py-1.5 text-sm text-muted-foreground">Sin resultados para «{escrito}»</div>
             )}
             {visibles.map((o, i) => (
+              <React.Fragment key={o.value}>
+              {!filtrando && o.grupo && o.grupo !== visibles[i - 1]?.grupo && (
+                <div className="px-2 pt-2 pb-1 text-xs font-semibold text-muted-foreground">{o.grupo}</div>
+              )}
               <div
-                key={o.value}
                 role="option"
                 data-indice={i}
                 aria-selected={o.value === actual}
@@ -227,11 +245,12 @@ function Select({ value, defaultValue, onValueChange, disabled, name, children }
                   o.disabled && 'pointer-events-none opacity-50',
                 )}
               >
-                {o.label}
+                {o.nodo ?? o.label}
                 {o.value === actual && (
                   <span className="absolute right-2 flex size-3.5 items-center justify-center"><CheckIcon className="size-4" /></span>
                 )}
               </div>
+              </React.Fragment>
             ))}
           </div>
         </PopoverPrimitive.Content>
@@ -240,4 +259,56 @@ function Select({ value, defaultValue, onValueChange, disabled, name, children }
   )
 }
 
+// ---------- reemplazo de <select> nativo: mismas props (value, onChange(e), <option>, <optgroup>) ----------
+type NativoProps = {
+  value?: string | number | readonly string[]
+  defaultValue?: string | number | readonly string[]
+  onChange?: (e: React.ChangeEvent<HTMLSelectElement>) => void
+  children?: React.ReactNode
+  className?: string
+  style?: React.CSSProperties
+  disabled?: boolean
+  id?: string
+  title?: string
+  name?: string
+  'aria-label'?: string
+  /** Texto gris cuando no hay nada elegido (los <select> no lo tenían). */
+  placeholder?: string
+}
+
+function opcionesNativas(n: React.ReactNode): React.ReactNode {
+  return React.Children.map(n, (c) => {
+    if (!React.isValidElement(c)) return null
+    const p = c.props as Record<string, any>
+    if (c.type === 'option') {
+      const v = p.value !== undefined ? String(p.value) : texto(p.children)
+      return <SelectItem value={v} disabled={!!p.disabled}>{p.children}</SelectItem>
+    }
+    if (c.type === 'optgroup') return <>{<SelectLabel>{p.label}</SelectLabel>}{opcionesNativas(p.children)}</>
+    return opcionesNativas(p.children) // fragments
+  })
+}
+
+function SelectNativo({ value, defaultValue, onChange, children, className, style, disabled, id, title, name, placeholder, ...resto }: NativoProps) {
+  const aStr = (v: NativoProps['value']) => (v === undefined || v === null ? undefined : String(v))
+  return (
+    <Select
+      value={aStr(value)}
+      defaultValue={aStr(defaultValue)}
+      disabled={disabled}
+      name={name}
+      onValueChange={(v) => {
+        const t = { value: v, name: name ?? '', id: id ?? '' }
+        onChange?.({ target: t, currentTarget: t, preventDefault() {}, stopPropagation() {} } as unknown as React.ChangeEvent<HTMLSelectElement>)
+      }}
+    >
+      <SelectTrigger className={className} style={style} id={id} title={title} aria-label={resto['aria-label']}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>{opcionesNativas(children)}</SelectContent>
+    </Select>
+  )
+}
+
+export { SelectNativo }
 export { Select, SelectTrigger, SelectValue, SelectContent, SelectItem, SelectGroup, SelectLabel, SelectSeparator }

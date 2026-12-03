@@ -8,6 +8,7 @@
 //   · Notas de crédito que el proveedor todavía nos debe mandar, a la vista.
 //   · Exportar a Excel y PDF lo mismo que se ve.
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useMemo, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -462,12 +463,12 @@ export default function CuentaCorrienteProveedorPage() {
                         <div className="grid grid-cols-2 gap-2">
                             <div>
                                 <label className="text-xs font-medium">Tipo</label>
-                                <select className="w-full rounded-md border px-2 py-1.5 text-sm" value={nc.tipo} onChange={e => setNc(p => ({ ...p, tipo: e.target.value }))}>
+                                <SelectNativo className="w-full rounded-md border px-2 py-1.5 text-sm" value={nc.tipo} onChange={e => setNc(p => ({ ...p, tipo: e.target.value }))}>
                                     <option value="NC">NC</option>
                                     <option value="NCA">NCA</option>
                                     <option value="NCB">NCB</option>
                                     <option value="Reversa">Reversa (negro)</option>
-                                </select>
+                                </SelectNativo>
                             </div>
                             <div>
                                 <label className="text-xs font-medium">N° comprobante</label>

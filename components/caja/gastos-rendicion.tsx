@@ -5,6 +5,7 @@
 // peón, hotel u otro) y el vehículo. Las decisiones viajan en el confirmar
 // (body.gastos) y el servidor las aplica (lib/viajes/gastos-rendicion.ts).
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useState } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { fecha, moneda } from "@/lib/formato"
@@ -95,15 +96,15 @@ export function GastosRendicion({
                 <span className="font-semibold" style={NUM}>{moneda(g.monto)}</span>
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                <select
+                <SelectNativo
                   value={d.categoria}
                   onChange={(e) => cambiar(g.id, { categoria: e.target.value })}
                   aria-label="Concepto del gasto"
                   className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs"
                 >
                   {CATEGORIAS_GASTO.map((c) => <option key={c} value={c}>{ETIQUETA_CATEGORIA[c]}</option>)}
-                </select>
-                <select
+                </SelectNativo>
+                <SelectNativo
                   value={d.vehiculo_id || ""}
                   onChange={(e) => cambiar(g.id, { vehiculo_id: e.target.value || null })}
                   aria-label="Vehículo"
@@ -111,7 +112,7 @@ export function GastosRendicion({
                 >
                   <option value="">Sin vehículo</option>
                   {vehiculos.map((v) => <option key={v.id} value={v.id}>{v.nombre}</option>)}
-                </select>
+                </SelectNativo>
                 <div className="ml-auto flex overflow-hidden rounded border border-slate-300 text-xs">
                   <button type="button" onClick={() => cambiar(g.id, { aprobar: true })} className={`px-2 py-0.5 ${d.aprobar ? "bg-exito-600 text-white" : "bg-white text-slate-600"}`}>Aprobar</button>
                   <button type="button" onClick={() => cambiar(g.id, { aprobar: false })} className={`px-2 py-0.5 ${!d.aprobar ? "bg-error-600 text-white" : "bg-white text-slate-600"}`}>Rechazar</button>

@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useState } from "react"
 
 // Alta de localidad desde la app del vendedor (abre una zona nueva sin pasar
@@ -116,9 +117,9 @@ export function NuevaLocalidadSheet({
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="text-gray-500 text-sm block mb-1">Provincia *</label>
-            <select value={provincia} onChange={(e) => setProvincia(e.target.value)} className={inputCls}>
+            <SelectNativo value={provincia} onChange={(e) => setProvincia(e.target.value)} className={inputCls}>
               {PROVINCIAS.map((p) => <option key={p} value={p}>{p}</option>)}
-            </select>
+            </SelectNativo>
           </div>
           <div>
             <label className="text-gray-500 text-sm block mb-1">Código postal</label>
@@ -129,10 +130,10 @@ export function NuevaLocalidadSheet({
           <label className="text-gray-500 text-sm block mb-1">Zona</label>
           {nuevaZona === null ? (
             <div className="flex gap-2">
-              <select value={zonaId} onChange={(e) => setZonaId(e.target.value)} className={inputCls}>
+              <SelectNativo value={zonaId} onChange={(e) => setZonaId(e.target.value)} className={inputCls}>
                 <option value="">Sin zona</option>
                 {zonasLocal.map((z) => <option key={z.id} value={z.id}>{z.nombre}</option>)}
-              </select>
+              </SelectNativo>
               <button onClick={() => setNuevaZona("")} className="shrink-0 bg-white border-2 border-emerald-600 text-emerald-700 rounded-xl px-3 font-bold text-sm">
                 + Zona
               </button>

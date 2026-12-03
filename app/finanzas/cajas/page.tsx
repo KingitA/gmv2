@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog"
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select"
+} from "@/components/ui/select-buscable"
 import { useToast } from "@/hooks/use-toast"
 import {
   ArrowLeft, ArrowRightLeft, TrendingDown, History, Banknote,

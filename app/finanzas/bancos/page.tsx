@@ -10,7 +10,7 @@ import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { DateInputAR } from "@/components/ui/date-input-ar"
 import { InputCUIT } from "@/components/ui/input-cuit"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select-buscable"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,

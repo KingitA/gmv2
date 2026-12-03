@@ -1,5 +1,6 @@
 'use client'
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import { X, GripVertical, ChevronDown, ChevronUp } from 'lucide-react'
@@ -95,9 +96,9 @@ const sel: React.CSSProperties = {
 
 function Sel({ value, onChange, children }: { value: string; onChange: (v: string) => void; children: React.ReactNode }) {
   return (
-    <select value={value} onChange={e => onChange(e.target.value)} style={sel}>
+    <SelectNativo value={value} onChange={e => onChange(e.target.value)} style={sel}>
       {children}
-    </select>
+    </SelectNativo>
   )
 }
 

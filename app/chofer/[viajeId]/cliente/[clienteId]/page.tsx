@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useState, useCallback, useRef, memo } from "react"
 import { ArticuloResultRow } from "@/components/search/ArticuloResultRow"
 import { useRouter, useParams, useSearchParams } from "next/navigation"
@@ -1165,12 +1166,12 @@ function MetodoPagoCard({
             </>
           ) : (
             <>
-              <select value={fila.cuenta_bancaria_id} onChange={(e) => onChange({ cuenta_bancaria_id: e.target.value })} className={`${CLS_INPUT} bg-white`}>
+              <SelectNativo value={fila.cuenta_bancaria_id} onChange={(e) => onChange({ cuenta_bancaria_id: e.target.value })} className={`${CLS_INPUT} bg-white`}>
                 <option value="">Cuenta destino *</option>
                 {cuentas.map((cb) => (
                   <option key={cb.id} value={cb.id}>{cb.banco}{cb.alias ? ` (${cb.alias})` : ""}</option>
                 ))}
-              </select>
+              </SelectNativo>
               <input type="text" placeholder="Número de comprobante / referencia" value={fila.referencia_transferencia} onChange={(e) => onChange({ referencia_transferencia: e.target.value })} className={CLS_INPUT} />
             </>
           )}

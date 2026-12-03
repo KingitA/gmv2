@@ -7,6 +7,7 @@
 // - Historial de decisiones: quién hizo qué y cuándo (bitácora inborrable).
 // Cada cambio queda registrado con nombre y hora.
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useState } from "react"
 import { Plus, Trash2 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -132,10 +133,10 @@ export default function JarvisAjustes() {
           ))}
           <li className="flex flex-wrap items-center gap-3 py-2">
             <p className="min-w-[240px] flex-1 text-sm font-semibold text-azul-900">Cuánto piensa antes de responder en el chat <span className="block text-xs font-normal text-neutro-400">Más = respuestas más pensadas, un poco más lentas y caras. Examen 14/10: normal 8,8 · alto 8,7 (no mejoró).</span></p>
-            <select value={d.esfuerzo_chat} disabled={!d.soy_admin} onChange={e => cambiar("esfuerzo_chat", e.target.value)}
+            <SelectNativo value={d.esfuerzo_chat} disabled={!d.soy_admin} onChange={e => cambiar("esfuerzo_chat", e.target.value)}
               className="w-56 rounded-lg border border-neutro-200 px-2 py-1.5 text-sm disabled:bg-neutro-50">
               <option value="low">Bajo</option><option value="medium">Normal</option><option value="high">Alto</option><option value="max">Máximo</option>
-            </select>
+            </SelectNativo>
           </li>
           <FilaTexto etiqueta="Tope mensual (USD)" valor={String(d.tope_mensual_usd)} editable={d.soy_admin} numerico onGuardar={x => cambiar("tope_mensual_usd", Number(x))} />
         </ul>
@@ -185,9 +186,9 @@ function FilaRegla({ regla, onGuardar }: { regla: Regla; onGuardar: (v: number |
         <p className="text-xs text-neutro-400">{regla.descripcion}{regla.por ? ` · ${regla.por}${regla.at ? `, ${fmtFecha(regla.at)}` : ""}` : ""}</p>
       </div>
       {regla.clave === "regla_avisos" ? (
-        <select value={v} onChange={e => setV(e.target.value)} className="rounded-lg border border-neutro-200 px-2 py-1.5 text-sm">
+        <SelectNativo value={v} onChange={e => setV(e.target.value)} className="rounded-lg border border-neutro-200 px-2 py-1.5 text-sm">
           <option value="todo">Todos</option><option value="urgentes">Solo urgentes</option>
-        </select>
+        </SelectNativo>
       ) : (
         <input value={v} onChange={e => setV(e.target.value)} inputMode="decimal" className="w-28 rounded-lg border border-neutro-200 px-2 py-1.5 text-right text-sm outline-none focus:border-azul-400" />
       )}

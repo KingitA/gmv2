@@ -5,6 +5,7 @@
 // No es una caja operativa: no tiene arqueo ni suma al disponible. Solo admin.
 // + = a favor de la empresa · − = en contra.
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useMemo, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
@@ -83,18 +84,18 @@ export function CajaAjustesDialog({ open, onOpenChange }: { open: boolean; onOpe
         </DialogHeader>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select value={mes} onChange={(e) => setMes(e.target.value)} className={sel} aria-label="Mes">
+          <SelectNativo value={mes} onChange={(e) => setMes(e.target.value)} className={sel} aria-label="Mes">
             <option value="">Todos los meses</option>
             {meses.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-          </select>
-          <select value={origen} onChange={(e) => setOrigen(e.target.value)} className={sel} aria-label="Tipo">
+          </SelectNativo>
+          <SelectNativo value={origen} onChange={(e) => setOrigen(e.target.value)} className={sel} aria-label="Tipo">
             <option value="">Todos los tipos</option>
             {(data?.origenes || []).map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
-          </select>
-          <select value={usuario} onChange={(e) => setUsuario(e.target.value)} className={sel} aria-label="Usuario">
+          </SelectNativo>
+          <SelectNativo value={usuario} onChange={(e) => setUsuario(e.target.value)} className={sel} aria-label="Usuario">
             <option value="">Todos los usuarios</option>
             {(data?.usuarios || []).map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}
-          </select>
+          </SelectNativo>
           <div className="ml-auto text-right text-sm">
             {filtrado && data && (
               <div className="text-neutro-500">Filtrado: <b className={cn("tabular-nums", data.saldo_filtrado < 0 ? "text-error-600" : "text-exito-600")}>{moneda(data.saldo_filtrado)}</b></div>

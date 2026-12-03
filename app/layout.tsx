@@ -9,6 +9,7 @@ import { esRutaSinNav } from "@/lib/navegacion"
 import { Toaster } from "@/components/ui/sonner"
 import { Toaster as ToasterRadix } from "@/components/ui/toaster"
 import { DocumentTitle } from "@/components/layout/document-title"
+import { SinAutocompletarGoogle } from "@/components/layout/sin-autocompletar-google"
 
 // Archivo: grotesca industrial con ancho variable (permite tablas densas con
 // la versión angosta) y números del mismo ancho para columnas de importes.
@@ -46,6 +47,7 @@ export default async function RootLayout({
     <html lang="es" suppressHydrationWarning>
       <body className={`${archivo.variable} ${geistMono.variable} font-sans antialiased`}>
         <DocumentTitle />
+        <SinAutocompletarGoogle />
         <MainContent roles={roles}>{children}</MainContent>
         <Analytics />
         <Toaster richColors position="top-right" />

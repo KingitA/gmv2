@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import type React from "react"
 
 import { useState, useEffect, useMemo } from "react"
@@ -291,7 +292,7 @@ export default function ViajantesPage() {
                   </div>
                   <div>
                     <Label htmlFor="usuario">Usuario vinculado (app vendedor)</Label>
-                    <select
+                    <SelectNativo
                       id="usuario"
                       value={formData.usuario_id}
                       onChange={(e) => setFormData({ ...formData, usuario_id: e.target.value })}
@@ -303,7 +304,7 @@ export default function ViajantesPage() {
                           {u.nombre} ({u.email}){u.esVendedor ? "" : " — sin rol vendedor"}
                         </option>
                       ))}
-                    </select>
+                    </SelectNativo>
                     <p className="text-xs text-muted-foreground mt-1">
                       Con qué cuenta ingresa este viajante al módulo vendedor. Un mismo usuario puede estar en
                       varios viajantes (ve la unión de sus carteras). Si dice “sin rol vendedor”, asignale el rol

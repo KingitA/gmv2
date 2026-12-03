@@ -1,4 +1,5 @@
 'use client'
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { formatDateAR } from '@/lib/utils'
 
 import { useState, useEffect, useCallback } from 'react'
@@ -371,7 +372,7 @@ export default function BilleteraViajante({ vendedor }: { vendedor: Vendedor }) 
               </div>
               <div>
                 <label className="text-white/50 text-xs block mb-1">Medio (opcional)</label>
-                <select
+                <SelectNativo
                   value={movForm.medio}
                   onChange={e => setMovForm(f => ({ ...f, medio: e.target.value }))}
                   className="w-full rounded-lg px-3 py-2 text-white text-sm"
@@ -381,7 +382,7 @@ export default function BilleteraViajante({ vendedor }: { vendedor: Vendedor }) 
                   <option value="efectivo">Efectivo</option>
                   <option value="cheque">Cheque</option>
                   <option value="transferencia">Transferencia</option>
-                </select>
+                </SelectNativo>
               </div>
             </div>
 

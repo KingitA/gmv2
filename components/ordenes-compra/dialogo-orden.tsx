@@ -6,6 +6,7 @@
 // con y sin impuestos, cuándo llega y cuándo se paga. Guardar pasa por /api/ordenes-compra/crear
 // (función SQL oc_guardar): acá no se escribe nada en la base.
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, CalendarClock, ImageOff, Loader2, Plus, Search, Send, Truck, X } from "lucide-react"
 import { toast } from "sonner"
@@ -15,7 +16,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select-buscable"
 import { InputMonto } from "@/components/ui/input-monto"
 import { DateInputAR } from "@/components/ui/date-input-ar"
 import { CargaProgreso } from "@/components/ui/carga-progreso"
@@ -180,11 +181,11 @@ const FilaArticulo = memo(function FilaArticulo({ a, f, tipo, sugerencias, onCam
         <div className="flex gap-1">
           <InputMonto decimales={0} soloPositivos value={f.cantidad || null} onChange={(v) => onCambio(a.id, { cantidad: v ?? 0 })}
             className={`h-8 w-20 text-right ${f.cantidad > 0 ? "border-primary font-semibold" : ""}`} aria-label={`Cantidad de ${a.descripcion}`} />
-          <select value={f.tipo} onChange={(e) => onCambio(a.id, { tipo: e.target.value === "unidad" ? "unidad" : "bulto" })}
+          <SelectNativo value={f.tipo} onChange={(e) => onCambio(a.id, { tipo: e.target.value === "unidad" ? "unidad" : "bulto" })}
             className="h-8 rounded-md border border-input bg-background px-1 text-xs" aria-label="Se pide por">
             <option value="bulto">bultos</option>
             <option value="unidad">unidades</option>
-          </select>
+          </SelectNativo>
         </div>
         {f.cantidad > 0 && f.tipo === "bulto" && (
           <div className={`mt-0.5 text-xs ${ub > 1 ? "text-muted-foreground" : "font-semibold text-red-600"}`}>

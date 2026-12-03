@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select-buscable"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Upload, ArrowRight, AlertCircle, Loader2, FileSpreadsheet } from "lucide-react"
 import { ImportReportView } from "@/components/import/ImportReportView"

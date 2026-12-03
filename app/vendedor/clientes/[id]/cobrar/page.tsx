@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { formatCurrency } from "@/lib/utils"
@@ -951,7 +952,7 @@ export default function VendedorCobrarPage() {
                       </>
                     ) : (
                       <>
-                        <select value={m.cuenta_bancaria_id} onChange={(e) => updateMetodo(idx, { cuenta_bancaria_id: e.target.value })} className="rounded-lg border border-gray-300 px-3 py-2 bg-white text-sm col-span-2">
+                        <SelectNativo value={m.cuenta_bancaria_id} onChange={(e) => updateMetodo(idx, { cuenta_bancaria_id: e.target.value })} className="rounded-lg border border-gray-300 px-3 py-2 bg-white text-sm col-span-2">
                           <option value="">Cuenta destino *</option>
                           {cuentas.map((cb) => (
                             <option key={cb.id} value={cb.id}>
@@ -959,7 +960,7 @@ export default function VendedorCobrarPage() {
                               {cb.alias ? ` (${cb.alias})` : ""}
                             </option>
                           ))}
-                        </select>
+                        </SelectNativo>
                         <input value={m.referencia_transferencia} onChange={(e) => updateMetodo(idx, { referencia_transferencia: e.target.value })} placeholder="N° operación" className="rounded-lg border border-gray-300 px-3 py-2 text-sm col-span-2" />
                       </>
                     )}

@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -137,13 +138,13 @@ export default function PadronIIBBPage() {
           <div className="flex gap-4 items-end flex-wrap">
             <div>
               <Label className="mb-2 block">Jurisdicción</Label>
-              <select
+              <SelectNativo
                 className="border rounded-md px-3 py-2 bg-background"
                 value={jurisdiccion}
                 onChange={e => setJurisdiccion(e.target.value)}
               >
                 {estado.map(j => <option key={j.codigo} value={j.codigo}>{j.nombre}</option>)}
-              </select>
+              </SelectNativo>
             </div>
             <label className="flex items-center gap-2 text-sm pb-2">
               <input type="checkbox" checked={reemplazar} onChange={e => setReemplazar(e.target.checked)} />

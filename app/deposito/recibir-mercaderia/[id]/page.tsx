@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useState, useEffect, useRef, useCallback } from "react"
 import { useBarcodeScanner } from "@/lib/hooks/useBarcodeScanner"
 import { useBackTrap } from "@/lib/vendedor/use-back-trap"
@@ -371,11 +372,11 @@ export default function RecibirMercaderiaDetallePage() {
         <div style={{ background:C.white, border:`1.5px solid ${C.border}`, borderRadius:20, padding:18, display:"flex", flexDirection:"column", gap:12 }}>
           <div>
             <div style={{ color:C.sub, fontSize:14, marginBottom:6 }}>Transporte</div>
-            <select value={transporteSel} onChange={e=>setTransporteSel(e.target.value)}
+            <SelectNativo value={transporteSel} onChange={e=>setTransporteSel(e.target.value)}
               style={{ width:"100%", background:C.bg, border:`1.5px solid ${C.border}`, borderRadius:12, padding:"14px 12px", fontSize:16, color:C.text, fontWeight:600 }}>
               <option value="">Sin transporte / retiro propio</option>
               {transportes.map(t=>(<option key={t.id} value={t.id}>{t.nombre}</option>))}
-            </select>
+            </SelectNativo>
           </div>
           <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:12 }}>
             <div>
@@ -474,12 +475,12 @@ export default function RecibirMercaderiaDetallePage() {
       </div>
       <div style={{ marginBottom:14, display:"flex", gap:8 }}>
         <input ref={fileRef} type="file" accept="image/*" capture="environment" multiple style={{ display:"none" }} onChange={e=>{Array.from(e.target.files||[]).forEach(file=>subirFoto(file)); e.target.value=""}} />
-        <select value={tipoDocDeposito} onChange={e=>setTipoDocDeposito(e.target.value as any)}
+        <SelectNativo value={tipoDocDeposito} onChange={e=>setTipoDocDeposito(e.target.value as any)}
           style={{ background:C.white, border:`1.5px solid ${C.border}`, borderRadius:10, padding:"10px 12px", fontSize:13, color:C.text, fontWeight:600, flex:1 }}>
           <option value="remito">Remito</option>
           <option value="factura">Factura</option>
           <option value="foto">Foto</option>
-        </select>
+        </SelectNativo>
         <button onClick={()=>fileRef.current?.click()} disabled={subiendo}
           style={{ background:C.green, color:"#fff", border:"none", borderRadius:14, padding:"10px 20px", fontSize:15, fontWeight:700, cursor:"pointer", opacity:subiendo?0.6:1 }}>
           {subiendo?"⏳ OCR...":"📷 Foto"}
@@ -617,12 +618,12 @@ export default function RecibirMercaderiaDetallePage() {
           <div style={{ display:"flex", flexDirection:"column", alignItems:"flex-end", gap:8 }}>
             <input ref={fileRef} type="file" accept="image/*" capture="environment" style={{ display:"none" }} onChange={e=>{if(e.target.files?.[0])subirFoto(e.target.files[0]); e.target.value=""}} />
             <div style={{ display:"flex", gap:6 }}>
-              <select value={tipoDocDeposito} onChange={e=>setTipoDocDeposito(e.target.value as any)}
+              <SelectNativo value={tipoDocDeposito} onChange={e=>setTipoDocDeposito(e.target.value as any)}
                 style={{ background:"#eff6ff", border:"1.5px solid #bfdbfe", borderRadius:10, padding:"6px 8px", fontSize:12, color:"#1d4ed8", fontWeight:600 }}>
                 <option value="remito">Remito</option>
                 <option value="factura">Factura</option>
                 <option value="foto">Foto</option>
-              </select>
+              </SelectNativo>
               <button onClick={()=>fileRef.current?.click()} disabled={subiendo}
                 style={{ background:"#eff6ff", border:"1.5px solid #bfdbfe", borderRadius:14, padding:"8px 14px", display:"flex", alignItems:"center", gap:6, cursor:"pointer", fontSize:14, fontWeight:700, color:"#1d4ed8" }}>
                 {subiendo?"⏳":"📷"} {documentos.length>0?`(${documentos.length})`:""}

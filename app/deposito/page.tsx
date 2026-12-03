@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useState, useEffect, useRef, useCallback } from "react"
 import { Search, Package, Pencil, X, Minus, Plus } from "lucide-react"
 import { Input } from "@/components/ui/input"
@@ -254,14 +255,14 @@ export default function DepositoPage() {
                       </div>
                       <div>
                         <Label className="text-xs font-medium text-slate-600">Tipo de bulto</Label>
-                        <select
+                        <SelectNativo
                           className="h-11 text-sm mt-1 w-full rounded-md border border-input bg-white px-3"
                           value={editDatos.unidad_de_medida}
                           onChange={e => setEditDatos(p => ({ ...p, unidad_de_medida: e.target.value }))}
                         >
                           <option value="">—</option>
                           {opcionesCon(tiposBulto, editDatos.unidad_de_medida).map(t => <option key={t} value={t}>{t}</option>)}
-                        </select>
+                        </SelectNativo>
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">

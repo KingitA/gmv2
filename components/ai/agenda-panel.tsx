@@ -1,5 +1,6 @@
 'use client'
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useState, useEffect, useCallback } from 'react'
 import {
     Calendar,
@@ -90,7 +91,7 @@ export function AgendaPanel() {
             {/* Filter */}
             <div className="sticky top-0 bg-white border-b border-neutral-100 px-3 py-2 flex items-center gap-2">
                 <div className="relative">
-                    <select
+                    <SelectNativo
                         value={filter}
                         onChange={(e) => setFilter(e.target.value)}
                         className="appearance-none bg-neutral-100 text-neutral-700 text-[11px] font-medium px-3 py-1.5 pr-7 rounded-lg border-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -102,7 +103,7 @@ export function AgendaPanel() {
                         <option value="pago_imputar">Pagos</option>
                         <option value="cambio_precio">Precios</option>
                         <option value="reclamo_resolver">Reclamos</option>
-                    </select>
+                    </SelectNativo>
                     <ChevronDown className="h-3 w-3 absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
                 </div>
                 <span className="text-[11px] text-neutral-400 ml-auto">

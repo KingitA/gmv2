@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { formatCurrency } from "@/lib/utils"
@@ -464,11 +465,11 @@ function AgregarComboSheet({
         <p className="font-bold text-gray-900 text-lg">Agregar comparación</p>
         <div>
           <label className="text-gray-500 text-sm block mb-1">Lista de precios</label>
-          <select value={listaId} onChange={(e) => setListaId(e.target.value)} className="w-full rounded-xl border border-gray-300 px-4 py-3 bg-white">
+          <SelectNativo value={listaId} onChange={(e) => setListaId(e.target.value)} className="w-full rounded-xl border border-gray-300 px-4 py-3 bg-white">
             {listas.map((l) => (
               <option key={l.id} value={l.id}>{l.nombre}</option>
             ))}
-          </select>
+          </SelectNativo>
         </div>
         <div>
           <label className="text-gray-500 text-sm block mb-1">Facturación</label>

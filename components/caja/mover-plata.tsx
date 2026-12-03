@@ -6,6 +6,7 @@
 // caja_egreso). La plata a billeteras de choferes/viajantes llega en la
 // Etapa 4 junto con el dual-write al kardex.
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useMemo, useState } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { useToast } from "@/hooks/use-toast"
@@ -190,7 +191,7 @@ export function MoverPlata({
         </div>
 
         <span className="text-xs font-semibold text-neutro-500">De</span>
-        <select
+        <SelectNativo
           value={origen || (origenDefault ? clave(origenDefault) : "")}
           onChange={(e) => setOrigen(e.target.value)}
           className={inputCls}
@@ -200,19 +201,19 @@ export function MoverPlata({
               {c.nombre}
             </option>
           ))}
-        </select>
+        </SelectNativo>
 
         {modo === "transferencia" ? (
           <>
             <span className="text-xs font-semibold text-neutro-500">A</span>
-            <select value={destino} onChange={(e) => setDestino(e.target.value)} className={inputCls}>
+            <SelectNativo value={destino} onChange={(e) => setDestino(e.target.value)} className={inputCls}>
               <option value="">Cuenta destino…</option>
               {movibles.map((c) => (
                 <option key={clave(c)} value={clave(c)}>
                   {c.nombre}
                 </option>
               ))}
-            </select>
+            </SelectNativo>
             <InputMonto
               value={gastos}
               onChange={setGastos}
@@ -224,23 +225,23 @@ export function MoverPlata({
         ) : modo === "billetera" ? (
           <>
             <span className="text-xs font-semibold text-neutro-500">A</span>
-            <select value={viajanteId} onChange={(e) => setViajanteId(e.target.value)} className={inputCls}>
+            <SelectNativo value={viajanteId} onChange={(e) => setViajanteId(e.target.value)} className={inputCls}>
               <option value="">Chofer / viajante…</option>
               {viajantes.map((v) => (
                 <option key={v.id} value={v.id}>
                   👛 Billetera {v.nombre}
                 </option>
               ))}
-            </select>
+            </SelectNativo>
           </>
         ) : (
-          <select value={categoria} onChange={(e) => setCategoria(e.target.value)} className={inputCls}>
+          <SelectNativo value={categoria} onChange={(e) => setCategoria(e.target.value)} className={inputCls}>
             {CATEGORIAS_EGRESO.map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>
             ))}
-          </select>
+          </SelectNativo>
         )}
 
         <InputMonto

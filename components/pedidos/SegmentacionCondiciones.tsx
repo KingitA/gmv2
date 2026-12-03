@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { localMatch } from "@/lib/search/local-match"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select-buscable"
 import { Plus, Trash2 } from "lucide-react"
 import { InputMonto } from "@/components/ui/input-monto"
 

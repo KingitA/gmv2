@@ -7,6 +7,7 @@
 //   · no se podía corregir ni borrar un renglón: había que borrar el comprobante entero.
 // La cuenta que se muestra es la misma que hace el servidor (lib/compras/renglon-manual.ts).
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useCallback, useEffect, useState } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -212,11 +213,11 @@ export function RenglonesComprobante({ comprobante, soloLectura, abrirEnAgregar,
                                 ) : (
                                     <div>
                                         <label className="text-xs font-medium">Artículo (de la orden)</label>
-                                        <select className="w-full rounded-md border px-2 py-1.5 text-sm bg-white" value={form.articulo_id}
+                                        <SelectNativo className="w-full rounded-md border px-2 py-1.5 text-sm bg-white" value={form.articulo_id}
                                             onChange={(e) => setForm({ ...form, articulo_id: e.target.value, unidad: "" })}>
                                             <option value="">Elegir artículo…</option>
                                             {datos.articulos_oc.map((a) => <option key={a.articulo_id} value={a.articulo_id}>{a.sku} — {a.descripcion}</option>)}
-                                        </select>
+                                        </SelectNativo>
                                         {artOC && (
                                             <p className="text-xs text-muted-foreground mt-1">
                                                 En la orden: {cant(artOC.cantidad_pedida)} {artOC.tipo_cantidad === "unidad" ? "unidad(es)" : `bulto(s)${Number(artOC.unidades_por_bulto || 0) > 1 ? ` de ${cant(artOC.unidades_por_bulto)} u` : ""}`} a {moneda(artOC.precio_unitario)} de lista por unidad

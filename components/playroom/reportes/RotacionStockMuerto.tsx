@@ -1,5 +1,6 @@
 'use client'
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useState, useEffect, useMemo } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell,
@@ -200,9 +201,9 @@ export default function RotacionStockMuerto() {
       >
         <div className="flex items-center gap-2">
           <label className="text-xs" style={{ color: '#6E7290' }}>Días sin venta</label>
-          <select value={diasMin} onChange={e => setDiasMin(Number(e.target.value))} style={inputStyle}>
+          <SelectNativo value={diasMin} onChange={e => setDiasMin(Number(e.target.value))} style={inputStyle}>
             {DIAS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
+          </SelectNativo>
         </div>
 
         <div className="flex items-center gap-2">

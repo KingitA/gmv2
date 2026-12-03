@@ -9,7 +9,7 @@ import { ArrowLeft, Wallet, RefreshCw, ShieldCheck, Inbox } from "lucide-react"
 import Link from "next/link"
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select"
+} from "@/components/ui/select-buscable"
 import { fecha, fechaHora, moneda } from "@/lib/formato"
 
 const fmt = (n: number) => moneda(n)

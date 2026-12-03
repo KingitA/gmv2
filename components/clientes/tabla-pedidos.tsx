@@ -5,6 +5,7 @@
 // (app/clientes-pedidos/page.tsx) de cada acción. Las filas se pueden arrastrar
 // al calendario de viajes (si la fila está seleccionada, arrastra toda la selección).
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import type { DragEvent, ReactNode } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, GripVertical, Trash2, Truck } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -149,7 +150,7 @@ export function TablaPedidos(p: Props) {
                     <GripVertical className="size-4 cursor-grab" />
                   </td>
                   <td className="px-2 normal-case" onClick={e => e.stopPropagation()}>
-                    <select
+                    <SelectNativo
                       value={x.prioridad || 3}
                       onChange={e => p.onPrioridad(x, Number(e.target.value) as 1 | 2 | 3)}
                       className={cn('h-8 cursor-pointer rounded-md border-0 bg-transparent pr-1 text-[13px] font-semibold outline-none hover:bg-neutro-100 focus:ring-2 focus:ring-ring/50', pr.texto)}
@@ -158,7 +159,7 @@ export function TablaPedidos(p: Props) {
                       <option value={1}>● Urgente</option>
                       <option value={2}>● Alta</option>
                       <option value={3}>○ Normal</option>
-                    </select>
+                    </SelectNativo>
                   </td>
                   <td className="px-2 font-semibold tabular-nums text-azul-900">{x.numero_pedido}</td>
                   <td className="px-2 whitespace-nowrap tabular-nums text-neutro-600">{formatDateAR(x.fecha)}</td>

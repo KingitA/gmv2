@@ -29,7 +29,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select"
+} from "@/components/ui/select-buscable"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Upload, ArrowRight, CheckCircle2, AlertCircle, Loader2, FileSpreadsheet } from "lucide-react"
 import { ImportReportView } from "@/components/import/ImportReportView"

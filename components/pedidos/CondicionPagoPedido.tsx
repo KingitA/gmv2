@@ -4,7 +4,7 @@
 // controles que la ficha del cliente. Vacío = sin cargar (en rojo), nunca un valor
 // supuesto; "Como la ficha" muestra la del cliente para comparar.
 
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select-buscable"
 import { InputMonto } from "@/components/ui/input-monto"
 import { CONDICIONES, FORMAS, textoCondicionPago, type CondicionPago } from "@/lib/clientes/condicion-pago"
 

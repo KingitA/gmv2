@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { formatCurrency } from "@/lib/utils"
@@ -502,7 +503,7 @@ export default function VendedorClienteFichaPage() {
               <div>
                 <label className="text-gray-500 text-sm block mb-1">Localidad</label>
                 <div className="flex gap-2">
-                  <select
+                  <SelectNativo
                     value={form.localidad_id || ""}
                     onChange={(e) => elegirLocalidad(e.target.value)}
                     className="w-full rounded-xl border border-gray-300 px-4 py-3 text-gray-900 bg-white"
@@ -516,7 +517,7 @@ export default function VendedorClienteFichaPage() {
                         {l.provincia ? ` — ${l.provincia}` : ""}
                       </option>
                     ))}
-                  </select>
+                  </SelectNativo>
                   <button
                     type="button"
                     onClick={() => setVerNuevaLocalidad(true)}
@@ -533,7 +534,7 @@ export default function VendedorClienteFichaPage() {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-gray-500 text-sm block mb-1">Condición IVA</label>
-                  <select
+                  <SelectNativo
                     value={form.condicion_iva || ""}
                     onChange={(e) => setForm((prev) => ({ ...prev, condicion_iva: e.target.value }))}
                     className="w-full rounded-xl border border-gray-300 px-3 py-3 text-gray-900 bg-white"
@@ -542,11 +543,11 @@ export default function VendedorClienteFichaPage() {
                     {catalogos.condiciones_iva.map((c) => (
                       <option key={c} value={c}>{c}</option>
                     ))}
-                  </select>
+                  </SelectNativo>
                 </div>
                 <div>
                   <label className="text-gray-500 text-sm block mb-1">Método facturación</label>
-                  <select
+                  <SelectNativo
                     value={form.metodo_facturacion || ""}
                     onChange={(e) => setForm((prev) => ({ ...prev, metodo_facturacion: e.target.value }))}
                     className="w-full rounded-xl border border-gray-300 px-3 py-3 text-gray-900 bg-white"
@@ -555,14 +556,14 @@ export default function VendedorClienteFichaPage() {
                     {catalogos.metodos_facturacion.map((m) => (
                       <option key={m} value={m}>{m}</option>
                     ))}
-                  </select>
+                  </SelectNativo>
                 </div>
               </div>
 
               {catalogos.puede_cambiar_lista && !listaImpuesta && (
                 <div>
                   <label className="text-gray-500 text-sm block mb-1">Lista de precios</label>
-                  <select
+                  <SelectNativo
                     value={form.lista_precio_id || ""}
                     onChange={(e) => setForm((prev) => ({ ...prev, lista_precio_id: e.target.value }))}
                     className="w-full rounded-xl border border-gray-300 px-4 py-3 text-gray-900 bg-white"
@@ -571,14 +572,14 @@ export default function VendedorClienteFichaPage() {
                     {catalogos.listas_precio.map((l) => (
                       <option key={l.id} value={l.id}>{l.nombre}</option>
                     ))}
-                  </select>
+                  </SelectNativo>
                   <p className="text-gray-400 text-xs mt-1">Cambiar la lista recalcula los precios de los próximos pedidos.</p>
                 </div>
               )}
 
               <div>
                 <label className="text-gray-500 text-sm block mb-1">Condición de pago</label>
-                <select
+                <SelectNativo
                   value={form.condicion_pago || ""}
                   onChange={(e) => setForm((prev) => ({ ...prev, condicion_pago: e.target.value }))}
                   className="w-full rounded-xl border border-gray-300 px-4 py-3 text-gray-900 bg-white"
@@ -589,12 +590,12 @@ export default function VendedorClienteFichaPage() {
                       {c.nombre}
                     </option>
                   ))}
-                </select>
+                </SelectNativo>
               </div>
 
               <div>
                 <label className="text-gray-500 text-sm block mb-1">Condición de entrega</label>
-                <select
+                <SelectNativo
                   value={form.condicion_entrega || ""}
                   onChange={(e) => setForm((prev) => ({ ...prev, condicion_entrega: e.target.value }))}
                   className="w-full rounded-xl border border-gray-300 px-4 py-3 text-gray-900 bg-white"
@@ -605,7 +606,7 @@ export default function VendedorClienteFichaPage() {
                       {c.nombre}
                     </option>
                   ))}
-                </select>
+                </SelectNativo>
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-1">
@@ -659,7 +660,7 @@ export default function VendedorClienteFichaPage() {
           {vendedores.length > 1 && (
             <div className="pt-3 border-t border-gray-100">
               <label className="text-gray-500 text-sm block mb-2">Vendedor asignado</label>
-              <select
+              <SelectNativo
                 value={cliente.vendedor_id || ""}
                 onChange={(e) => reasignar(e.target.value)}
                 disabled={reasignando}
@@ -671,7 +672,7 @@ export default function VendedorClienteFichaPage() {
                     {v.lista_nombre ? ` → lista ${v.lista_nombre}` : ""}
                   </option>
                 ))}
-              </select>
+              </SelectNativo>
               <p className="text-gray-400 text-xs mt-1">
                 Solo entre los viajantes de tu usuario.
                 {vendedores.some((v) => v.lista_nombre) ? " El viajante define la lista de precios del cliente." : ""}

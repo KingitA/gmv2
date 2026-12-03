@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useState, useRef, useEffect } from "react"
 import { toast } from "sonner"
 import {
@@ -812,18 +813,18 @@ export default function ModificacionArticulosPage() {
                 <div style={{...C.card,...C.row2}}>
                   <div><span style={C.label}>Unid. por bulto</span><input style={C.input} type="text" inputMode="numeric" autoComplete="off" placeholder="—" value={unidadesBulto} onChange={e=>setUnidadesBulto(e.target.value.replace(/\D/g, ""))}/></div>
                   <div><span style={C.label}>Tipo de bulto</span>
-                    <select style={C.input} value={unidadMedida} onChange={e=>setUnidadMedida(e.target.value)}>
+                    <SelectNativo style={C.input} value={unidadMedida} onChange={e=>setUnidadMedida(e.target.value)}>
                       <option value="">—</option>
                       {opcionesCon(tiposBulto, unidadMedida).map(t=><option key={t} value={t}>{t}</option>)}
-                    </select>
+                    </SelectNativo>
                   </div>
                 </div>
                 <div style={{...C.card,...C.row2}}>
                   <div><span style={C.label}>Tipo de fracción</span>
-                    <select style={C.input} value={tipoFraccion} onChange={e=>setTipoFraccion(e.target.value)}>
+                    <SelectNativo style={C.input} value={tipoFraccion} onChange={e=>setTipoFraccion(e.target.value)}>
                       <option value="">—</option>
                       {opcionesCon(tiposFraccion, tipoFraccion).map(t=><option key={t} value={t}>{t}</option>)}
-                    </select>
+                    </SelectNativo>
                   </div>
                   <div><span style={C.label}>Unidades / fracción</span><input style={C.input} type="text" inputMode="numeric" autoComplete="off" placeholder="—" value={cantidadFraccion} onChange={e=>setCantidadFraccion(e.target.value.replace(/\D/g, ""))}/></div>
                 </div>

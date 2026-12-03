@@ -7,7 +7,7 @@ import Link from "next/link"
 import { ArrowLeft, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DateInputAR } from "@/components/ui/date-input-ar"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select-buscable"
 import { fecha, moneda } from "@/lib/formato"
 import { NOMBRE_TIPO, type TipoConcepto } from "@/lib/bancos/clasificacion"
 

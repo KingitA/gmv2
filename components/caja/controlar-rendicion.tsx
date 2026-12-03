@@ -6,6 +6,7 @@
 // RPC rendicion_confirmar (efectivo a la caja elegida, transferencias a
 // conciliación, diferencia auditada con forzar explícito).
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useMemo, useState } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { useToast } from "@/hooks/use-toast"
@@ -640,7 +641,7 @@ export function ControlarRendicion({
             {/* Caja destino + acciones */}
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-500">Destino del efectivo:</span>
-              <select
+              <SelectNativo
                 value={cajaDestino}
                 onChange={(e) => setCajaDestino(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-blue-500"
@@ -662,7 +663,7 @@ export function ControlarRendicion({
                     </option>
                   ))}
                 </optgroup>
-              </select>
+              </SelectNativo>
               {!cajaDestino && (
                 <span className="text-xs font-semibold text-amber-600">← Falta indicar destino</span>
               )}

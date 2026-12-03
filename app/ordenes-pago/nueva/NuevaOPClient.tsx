@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useState, useEffect, useRef, Suspense } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { toast } from "sonner"
@@ -11,7 +12,7 @@ import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select-buscable"
 import {
     ArrowLeft, Plus, Trash2, DollarSign, CreditCard,
     Building2, Banknote, FileText, Copy, Clock
@@ -1527,11 +1528,11 @@ function NuevaOrdenPagoContent() {
                                         ) : m.medio === "cheque_propio" ? (
                                             <>
                                                 <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">{m.es_echeq ? "E-CHEQ" : "CH. PROPIO"}</Badge>
-                                                <select className={`h-7 rounded-md border px-1.5 text-xs ${m.cuenta_origen_id ? "" : "border-red-400"}`} value={m.cuenta_origen_id || ""}
+                                                <SelectNativo className={`h-7 rounded-md border px-1.5 text-xs ${m.cuenta_origen_id ? "" : "border-red-400"}`} value={m.cuenta_origen_id || ""}
                                                     onChange={e => elegirBancoCheque(m.id, e.target.value)} title="Cuenta bancaria de la que sale">
                                                     <option value="">¿De qué cuenta?</option>
                                                     {bancosFondos.map((b: any) => <option key={b.cuenta_id} value={b.cuenta_id}>{b.nombre}</option>)}
-                                                </select>
+                                                </SelectNativo>
                                                 <Input className={`h-7 w-24 text-xs ${m.cheque_numero || numeroLoPoneElBanco(m) ? "" : "border-red-400"}`} placeholder={numeroLoPoneElBanco(m) ? "lo da el banco" : "Número"} title={numeroLoPoneElBanco(m) ? "Lo emite Credicoop: el número lo pone el banco al firmarlo" : undefined}value={m.cheque_numero || ""} onChange={e => actualizarMedio(m.id, "cheque_numero", e.target.value)} />
                                                 <span className="text-[11px] text-muted-foreground">fecha de pago</span>
                                                 <DateInputAR className={`h-7 w-32 text-xs ${m.cheque_fecha_vencimiento ? "" : "border-red-400"}`} value={m.cheque_fecha_vencimiento || ""} onChange={v => actualizarMedio(m.id, "cheque_fecha_vencimiento", v)} />

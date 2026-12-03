@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { Suspense, useCallback, useEffect, useMemo, useState, type DragEvent } from "react"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, ChevronLeft, ChevronRight, CopyPlus, Eye, Minus, Plus, Save, Trash2, X } from "lucide-react"
@@ -411,7 +412,7 @@ function Planificador() {
                     </div>
                   </div>
                   <div className="mt-1 flex items-center gap-1.5 text-[11px] text-neutro-500">
-                    <select
+                    <SelectNativo
                       value={z.frecuencia_dias === null ? "" : String(z.frecuencia_dias)}
                       onChange={(e) => patchZona(z.id, { frecuencia_dias: e.target.value === "" ? null : Number(e.target.value), en_calendario: e.target.value !== "" })}
                       className="rounded border border-neutro-200 bg-white px-1 py-0.5 text-[11px]"
@@ -420,7 +421,7 @@ function Planificador() {
                     >
                       {FRECUENCIAS.map((o) => <option key={String(o.valor)} value={o.valor === null ? "" : String(o.valor)}>{o.texto}</option>)}
                       {z.frecuencia_dias !== null && !FRECUENCIAS.some((o) => o.valor === z.frecuencia_dias) && <option value={String(z.frecuencia_dias)}>{textoFrecuencia(z.frecuencia_dias)}</option>}
-                    </select>
+                    </SelectNativo>
                     {z.ultima_visita && z.frecuencia_dias !== 1 && <span>última: {fechaCorta(z.ultima_visita)}</span>}
                     {!z.toca_este_mes && z.le_toca_desde && <span className="font-medium text-neutro-600">le toca desde el {fechaCorta(z.le_toca_desde)}</span>}
                   </div>

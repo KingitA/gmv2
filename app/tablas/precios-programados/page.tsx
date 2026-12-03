@@ -10,6 +10,7 @@
  * Ver MOBILE.md → "Vigencia programada".
  */
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -205,9 +206,9 @@ export default function PreciosProgramadosPage() {
 
           <div className="space-y-1">
             <Label>Campo</Label>
-            <select className="w-full rounded border px-3 py-2 text-sm bg-background" value={campo} onChange={(e) => setCampo(e.target.value)}>
+            <SelectNativo className="w-full rounded border px-3 py-2 text-sm bg-background" value={campo} onChange={(e) => setCampo(e.target.value)}>
               {campos.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-            </select>
+            </SelectNativo>
           </div>
 
           <div className="space-y-1">

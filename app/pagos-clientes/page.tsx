@@ -1,4 +1,5 @@
 "use client"
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { formatDateAR } from "@/lib/utils"
 
 import { useRef, useState, useEffect, Suspense, type ReactNode, type ComponentType } from "react"
@@ -1410,7 +1411,7 @@ function PagosClientesContent() {
                   <div className="border-t pt-3 space-y-2">
                     <Label className="text-xs">Caja destino del efectivo</Label>
                     <div className="flex gap-2">
-                      <select
+                      <SelectNativo
                         value={cajaSel}
                         onChange={(e) => setCajaSel(e.target.value)}
                         className="flex-1 border rounded-lg px-3 py-2 text-sm bg-white"
@@ -1421,7 +1422,7 @@ function PagosClientesContent() {
                             {c.cuenta_tipo === "BANCO" ? "🏦" : "💵"} {c.nombre}
                           </option>
                         ))}
-                      </select>
+                      </SelectNativo>
                       <Button
                         onClick={() => confirmarRendicion(false)}
                         disabled={!cajaSel || confirmandoRend}

@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useState } from "react"
 import { useRouter, useParams } from "next/navigation"
 import { formatCurrency, formatDateAR } from "@/lib/utils"
@@ -373,7 +374,7 @@ export default function RendicionPage() {
               <label className="text-xs font-medium text-gray-500 block mb-1">
                 Caja destino *
               </label>
-              <select
+              <SelectNativo
                 value={cajaDestino}
                 onChange={(e) => setCajaDestino(e.target.value)}
                 className="w-full border-2 border-gray-200 rounded-lg px-3 py-2.5 focus:border-green-500 outline-none"
@@ -382,7 +383,7 @@ export default function RendicionPage() {
                 {(data.cajas || []).map((c) => (
                   <option key={c.id} value={c.id}>{c.nombre}</option>
                 ))}
-              </select>
+              </SelectNativo>
             </div>
           </div>
           {efectivoContado !== "" &&

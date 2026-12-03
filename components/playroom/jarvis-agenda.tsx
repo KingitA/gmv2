@@ -5,6 +5,7 @@
 // - Recordatorios: Hecho / Posponer.
 // Cada botón queda en la bitácora inborrable con nombre y hora (lib/jarvis/agenda.ts).
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useState } from "react"
 import { BellRing, CalendarClock, Check, Plus, X } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -68,12 +69,12 @@ export function JarvisAgenda({ onPreguntar }: { onPreguntar: (t: string) => void
           <input autoFocus value={nuevo.titulo} onChange={e => setNuevo({ ...nuevo, titulo: e.target.value })} placeholder="¿Qué hay que recordar?"
             className="min-w-[220px] flex-1 rounded-lg border border-neutro-200 bg-white px-3 py-2 text-sm outline-none focus:border-azul-400" />
           <DateInputAR value={nuevo.fecha} onChange={v => setNuevo({ ...nuevo, fecha: v })} min={hoyISO()} className="w-36" />
-          <select value={nuevo.para} onChange={e => setNuevo({ ...nuevo, para: e.target.value })} title="A quién le aparece"
+          <SelectNativo value={nuevo.para} onChange={e => setNuevo({ ...nuevo, para: e.target.value })} title="A quién le aparece"
             className="rounded-lg border border-neutro-200 bg-white px-2 py-2 text-sm">
             <option value="yo">Para mí</option>
             <option value="todos">Para todos</option>
             {personas.map(p => <option key={p.id} value={p.id}>Para {p.nombre}</option>)}
-          </select>
+          </SelectNativo>
           <button type="button" onClick={agregar} disabled={!nuevo.titulo.trim() || !nuevo.fecha}
             className="rounded-lg bg-azul-600 px-3 py-2 text-sm font-semibold text-white hover:bg-azul-700 disabled:bg-neutro-200">Agendar</button>
           <button type="button" onClick={() => { setNuevo(null); setError(null) }} className="rounded-lg px-2 py-2 text-sm text-neutro-500 hover:bg-neutro-100">Cancelar</button>

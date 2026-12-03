@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { formatCurrency } from "@/lib/utils"
@@ -117,7 +118,7 @@ export default function VendedorClientesPage() {
                 {f.label}
               </button>
             ))}
-            <select
+            <SelectNativo
               value={localidad}
               onChange={(e) => onLocalidad(e.target.value)}
               className={`px-3 py-2 rounded-full text-sm font-medium outline-none ${
@@ -130,7 +131,7 @@ export default function VendedorClientesPage() {
                   {l}
                 </option>
               ))}
-            </select>
+            </SelectNativo>
           </div>
         </div>
       </header>

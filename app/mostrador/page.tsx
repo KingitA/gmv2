@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select"
+} from "@/components/ui/select-buscable"
 import { useToast } from "@/hooks/use-toast"
 import { ShoppingCart, PackageCheck, Undo2, Trash2, Search, Loader2, Printer } from "lucide-react"
 import { searchProductos } from "@/lib/actions/productos"

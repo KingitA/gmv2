@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { formatCurrency } from "@/lib/utils"
@@ -2227,12 +2228,12 @@ function NuevoPedidoInner() {
                       <p className="text-gray-700 font-bold text-sm">Método de facturación</p>
                       <p className="text-gray-400 text-xs">Elegido acá vale para TODO el pedido (los tres segmentos).</p>
                     </div>
-                    <select value={metodoSel} onChange={(e) => setMetodoSel(e.target.value)} className={selCls}>
+                    <SelectNativo value={metodoSel} onChange={(e) => setMetodoSel(e.target.value)} className={selCls}>
                       <option value="">Como la ficha (por segmento)</option>
                       <option value="Factura">Factura</option>
                       <option value="Final">Final (Mixto)</option>
                       <option value="Presupuesto">Presupuesto</option>
-                    </select>
+                    </SelectNativo>
                   </div>
 
                   {/* ── Lista de precios ── */}
@@ -2243,12 +2244,12 @@ function NuevoPedidoInner() {
                     </div>
                     {puedeLista ? (
                       <>
-                        <select value={listaSel} onChange={(e) => setListaSel(e.target.value)} className={selCls}>
+                        <SelectNativo value={listaSel} onChange={(e) => setListaSel(e.target.value)} className={selCls}>
                           <option value="">Como la ficha (por segmento)</option>
                           {(catFicha?.listas_precio || []).map((l) => (
                             <option key={l.id} value={l.id}>{l.nombre}</option>
                           ))}
-                        </select>
+                        </SelectNativo>
                         {listaImpuesta && (
                           <p className="text-gray-400 text-xs">
                             La ficha lleva lista <b>{listaImpuesta}</b> por el viajante asignado; para cambiarla de forma permanente, reasigná el viajante desde la ficha.
@@ -2619,7 +2620,7 @@ function NuevoPedidoInner() {
             <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
               <div>
                 <label className="text-gray-500 text-sm block mb-1">Método de facturación</label>
-                <select
+                <SelectNativo
                   value={metodoOverride}
                   onChange={(e) => cambiarMetodo(e.target.value)}
                   className="w-full rounded-xl border border-gray-300 px-4 py-3 bg-white"
@@ -2628,7 +2629,7 @@ function NuevoPedidoInner() {
                   <option value="Factura">Factura</option>
                   <option value="Final">Final (Mixto)</option>
                   <option value="Presupuesto">Presupuesto</option>
-                </select>
+                </SelectNativo>
                 <p className="text-gray-400 text-xs mt-1">
                   Elegir un método acá lo aplica a TODO el pedido (todos los segmentos) y recalcula los precios al instante.
                 </p>

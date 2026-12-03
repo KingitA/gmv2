@@ -1,5 +1,6 @@
 "use client"
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { NuevaLocalidadSheet } from "@/components/vendedor/NuevaLocalidadSheet"
@@ -156,10 +157,10 @@ export default function VendedorClienteNuevoPage() {
               <InputCUIT value={f.cuit} onChange={(v) => setF((p) => ({ ...p, cuit: v }))} className={`${inputCls} h-auto text-base`} />
             </Campo>
             <Campo label="Condición IVA">
-              <select value={f.condicion_iva} onChange={set("condicion_iva")} className={inputCls}>
+              <SelectNativo value={f.condicion_iva} onChange={set("condicion_iva")} className={inputCls}>
                 <option value="">Elegir...</option>
                 {cat.condiciones_iva.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
+              </SelectNativo>
             </Campo>
           </div>
         </section>
@@ -168,9 +169,9 @@ export default function VendedorClienteNuevoPage() {
           <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-gray-400">Comercial</p>
           <div className="grid grid-cols-2 gap-2">
             <Campo label="Método facturación">
-              <select value={f.metodo_facturacion} onChange={set("metodo_facturacion")} className={inputCls}>
+              <SelectNativo value={f.metodo_facturacion} onChange={set("metodo_facturacion")} className={inputCls}>
                 {cat.metodos_facturacion.map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
+              </SelectNativo>
             </Campo>
             {listaImpuesta ? (
               <Campo label="Lista de precios">
@@ -180,37 +181,37 @@ export default function VendedorClienteNuevoPage() {
               </Campo>
             ) : cat.puede_cambiar_lista ? (
               <Campo label="Lista de precios">
-                <select value={f.lista_precio_id} onChange={set("lista_precio_id")} className={inputCls}>
+                <SelectNativo value={f.lista_precio_id} onChange={set("lista_precio_id")} className={inputCls}>
                   <option value="">Estándar</option>
                   {cat.listas_precio.map((l) => <option key={l.id} value={l.id}>{l.nombre}</option>)}
-                </select>
+                </SelectNativo>
               </Campo>
             ) : null}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <Campo label="Condición de pago">
-              <select value={f.condicion_pago} onChange={set("condicion_pago")} className={inputCls}>
+              <SelectNativo value={f.condicion_pago} onChange={set("condicion_pago")} className={inputCls}>
                 <option value="">Elegir...</option>
                 {cat.condiciones_pago.map((c) => <option key={c.id} value={c.nombre}>{c.nombre}</option>)}
-              </select>
+              </SelectNativo>
             </Campo>
             <Campo label="Condición de entrega">
-              <select value={f.condicion_entrega} onChange={set("condicion_entrega")} className={inputCls}>
+              <SelectNativo value={f.condicion_entrega} onChange={set("condicion_entrega")} className={inputCls}>
                 <option value="">Elegir...</option>
                 {cat.condiciones_entrega.map((c) => <option key={c.id} value={c.codigo}>{c.nombre}</option>)}
-              </select>
+              </SelectNativo>
             </Campo>
           </div>
           {cat.vendedores.length > 1 && (
             <Campo label="Viajante">
-              <select value={f.vendedor_id} onChange={set("vendedor_id")} className={inputCls}>
+              <SelectNativo value={f.vendedor_id} onChange={set("vendedor_id")} className={inputCls}>
                 <option value="">Elegir viajante...</option>
                 {cat.vendedores.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.nombre}{v.lista_nombre ? ` → lista ${v.lista_nombre}` : ""}
                   </option>
                 ))}
-              </select>
+              </SelectNativo>
             </Campo>
           )}
         </section>
@@ -222,14 +223,14 @@ export default function VendedorClienteNuevoPage() {
           </Campo>
           <Campo label="Localidad">
             <div className="flex gap-2">
-              <select value={f.localidad_id} onChange={set("localidad_id")} className={inputCls}>
+              <SelectNativo value={f.localidad_id} onChange={set("localidad_id")} className={inputCls}>
                 <option value="">Elegir localidad...</option>
                 {cat.localidades.map((l) => (
                   <option key={l.id} value={l.id}>
                     {l.nombre}{l.provincia ? ` — ${l.provincia}` : ""}
                   </option>
                 ))}
-              </select>
+              </SelectNativo>
               <button
                 type="button"
                 onClick={() => setVerNuevaLocalidad(true)}

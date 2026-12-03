@@ -5,6 +5,7 @@
 // - Clasificación de artículos por materia prima: cuánto falta, botón para seguir, y las DUDAS
 //   para que una persona las confirme o corrija (queda a su nombre; Jarvis no lo vuelve a cambiar).
 
+import { SelectNativo } from "@/components/ui/select-buscable"
 import { useEffect, useState } from "react"
 import { RefreshCw } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -110,9 +111,9 @@ function FilaDuda({ duda, insumos, ocupado, onGuardar }: { duda: Duda; insumos: 
         <p className="text-sm text-neutro-800">{duda.articulo}</p>
         <p className="text-xs text-neutro-400">{[duda.proveedor, duda.categoria].filter(Boolean).join(" · ")}{duda.motivo ? ` · Jarvis: “${duda.motivo}”` : ""}</p>
       </div>
-      <select value={v} onChange={e => setV(e.target.value)} className="rounded-lg border border-neutro-200 px-2 py-1.5 text-sm">
+      <SelectNativo value={v} onChange={e => setV(e.target.value)} className="rounded-lg border border-neutro-200 px-2 py-1.5 text-sm">
         {insumos.map(i => <option key={i.insumo} value={i.insumo}>{i.nombre}</option>)}
-      </select>
+      </SelectNativo>
       <button type="button" disabled={ocupado} onClick={() => onGuardar(v)} className="rounded-lg bg-azul-600 px-3 py-1.5 text-xs font-semibold text-white disabled:bg-neutro-200">
         {v === duda.propuesta ? "Confirmar" : "Corregir"}
       </button>
