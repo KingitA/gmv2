@@ -104,7 +104,10 @@ export function ImportOrderDialog({ onOrderCreated }: { onOrderCreated?: () => v
             const idsMatch = res.items.filter((i: any) => i.matchedProduct).map((i: any) => i.matchedProduct.id)
             const sinDuplicados = new Set(idsMatch).size === idsMatch.length
             const allMatched = res.items.length > 0 && sinDuplicados && res.items.every((i: any) => i.confidence === "HIGH" && i.matchedProduct)
-            if (allMatched && foundClienteId) {
+            // Cantidad subida por la fracción mínima: nunca auto-crear, que la vea una persona (Juan 04/12/2026)
+            const porFraccion = res.items.filter((i: any) => i.fraccionAplicada).length
+            if (porFraccion > 0) toast.warning(`${porFraccion} renglón(es) subieron a la fracción mínima: revisá las cantidades marcadas en naranja.`)
+            if (allMatched && foundClienteId && porFraccion === 0) {
                 toast.success("Orden perfecta. Creando pedido automáticamente...")
                 setCreating(true)
                 try {
@@ -114,7 +117,9 @@ export function ImportOrderDialog({ onOrderCreated }: { onOrderCreated?: () => v
                             producto_id: i.matchedProduct.id,
                             cantidad: i.quantity,
                             precio_unitario: i.matchedProduct.precio_base || 0,
-                            descuento: 0
+                            descuento: 0,
+                            cantidad_importada: i.cantidadLeida ?? null,
+                            texto_importado: i.originalText || null,
                         })),
                         nota_origen: notaImportacionArchivos(Array.from(files).map((f) => f.name)),
                         ajustar_a_fraccion: true,
@@ -199,7 +204,9 @@ export function ImportOrderDialog({ onOrderCreated }: { onOrderCreated?: () => v
                     producto_id: i.matchedProduct.id,
                     cantidad: i.quantity,
                     precio_unitario: i.matchedProduct.precio_base || 0,
-                    descuento: 0
+                    descuento: 0,
+                    cantidad_importada: i.cantidadLeida ?? null,
+                    texto_importado: i.originalText || null,
                 })),
                 nota_origen: notaImportacionArchivos(nombresArchivos),
                 ajustar_a_fraccion: true,
@@ -369,7 +376,7 @@ export function ImportOrderDialog({ onOrderCreated }: { onOrderCreated?: () => v
                                     </TableHeader>
                                     <TableBody>
                                         {items.map((item, idx) => (
-                                            <TableRow key={idx} className={item.confidence !== "HIGH" ? "bg-red-50/50" : ""}>
+                                            <TableRow key={idx} className={item.confidence !== "HIGH" ? "bg-red-50/50" : item.fraccionAplicada ? "bg-orange-50" : ""}>
                                                 <TableCell className="relative">
                                                     {searchingIdx === idx ? (
                                                         <div className="relative">
@@ -449,6 +456,12 @@ export function ImportOrderDialog({ onOrderCreated }: { onOrderCreated?: () => v
                                                             setItems(newItems)
                                                         }}
                                                     />
+                                                    {item.cantidadLeida != null && item.cantidadLeida !== item.quantity && (
+                                                        <div className="mt-1 text-[11px] font-medium leading-tight text-orange-600"
+                                                            title={item.fraccionAplicada ? "La cantidad subió al mínimo de la fracción del artículo" : "Cantidad cambiada a mano"}>
+                                                            leído {item.cantidadLeida}{item.fraccionAplicada ? ` · fracción ${item.fraccionAplicada}` : ""}
+                                                        </div>
+                                                    )}
                                                 </TableCell>
                                                 <TableCell className="text-center">
                                                     <Badge variant="secondary" className={`${getConfidenceColor(item.confidence)} text-white border-0`}>

@@ -671,6 +671,10 @@ export async function createPedido(data: {
     cantidad: number
     precio_unitario: number  // ignored — price is always calculated from lista/metodo
     descuento: number
+    /** Pedido importado: cantidad tal cual vino en el mail / archivo (antes de la fracción mínima) */
+    cantidad_importada?: number | null
+    /** Pedido importado: el renglón como vino ("AZUFRE A GRANEL CAJA 50u DISMAR") */
+    texto_importado?: string | null
   }>
   /** Escrita a mano (vendedor, oficina, importación): se imprime al pie de los comprobantes */
   observaciones?: string
@@ -800,6 +804,7 @@ export async function createPedido(data: {
     segKey: string | null
     esEspecial: boolean
     extras: ReturnType<typeof extrasRenglon>
+    importado: { cantidad_importada?: number; texto_importado?: string }
   }
   const itemsCalc: ItemCalc[] = []
   for (const item of data.items) {
@@ -840,6 +845,10 @@ export async function createPedido(data: {
       segKey,
       esEspecial,
       extras: extrasRenglon(cond, segKey, segmento, esEspecial, pedidoCtx, fichaBonif),
+      importado: {
+        ...(item.cantidad_importada != null && Number.isFinite(Number(item.cantidad_importada)) ? { cantidad_importada: Number(item.cantidad_importada) } : {}),
+        ...(item.texto_importado ? { texto_importado: String(item.texto_importado).slice(0, 500) } : {}),
+      },
     })
   }
 
@@ -934,7 +943,7 @@ export async function createPedido(data: {
     const precioListaBruto = item.descuentoPropioPct > 0
       ? Math.round(item.precioLista / (1 - item.descuentoPropioPct / 100) * 100) / 100
       : item.precioLista
-    const { error: itemError } = await supabase.from("pedidos_detalle").insert({
+    const renglon = {
       pedido_id: pedido.id,
       articulo_id: item.producto_id,
       cantidad: item.cantidad,
@@ -949,7 +958,12 @@ export async function createPedido(data: {
       bonif_general_pct: item.bonifGeneralPct,
       bonif_viajante_pct: item.bonifViajantePct,
       ...item.extras,
-    })
+    }
+    let { error: itemError } = await supabase.from("pedidos_detalle").insert({ ...renglon, ...item.importado })
+    // Base sin las columnas de lo importado (SQL 20261204c sin correr): el pedido se crea igual
+    if (itemError && Object.keys(item.importado).length && /cantidad_importada|texto_importado/.test(itemError.message || "")) {
+      ;({ error: itemError } = await supabase.from("pedidos_detalle").insert(renglon))
+    }
     if (itemError) throw itemError
 
     // ── Insertar en kardex ────────────────────────────────────────────────

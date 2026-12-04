@@ -99,6 +99,8 @@ export async function approveImport(
             cantidad: i.quantity,
             precio_unitario: 0,   // ignorado: el precio se calcula desde lista/segmento/especial
             descuento: 0,
+            cantidad_importada: i.cantidadLeida ?? null,
+            texto_importado: i.originalText || null,
         }))
 
     if (itemsPedido.length === 0) throw new Error("El pedido no tiene artículos vinculados")

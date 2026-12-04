@@ -10,6 +10,7 @@ import { sanitizarOr } from "@/lib/search/hybrid"
 import { parseMonto } from "@/lib/formato"
 import { hojasVisibles } from "@/lib/xlsx/hojas-visibles"
 import { ajustarAFraccion } from "@/lib/pedidos/fraccion-minima"
+import { leerPedidoMegasur } from "@/lib/pedidos/leer-pedido-megasur"
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY || "" })
 
@@ -44,6 +45,10 @@ export type ParsedItem = {
     quantity: number
     matchedProduct?: any
     confidence: "HIGH" | "MEDIUM" | "LOW"
+    /** Cantidad tal cual vino en el archivo / mail, antes de la fracción mínima (Juan 04/12/2026) */
+    cantidadLeida?: number
+    /** Fracción del artículo cuando subió la cantidad (cantidadLeida → quantity) */
+    fraccionAplicada?: number
 }
 
 export type ParseResult = {
@@ -306,6 +311,15 @@ export async function processOrder(buffer: Buffer, fileName: string, mimeType: s
  * Uses Claude Haiku instead of Gemini to avoid rate limit issues.
  */
 export async function processOrderText(text: string): Promise<ParseResult> {
+    // Mails de la tienda web "[Megasur] Nuevo pedido": se leen tal cual, SIN IA (Juan 04/12/2026)
+    const web = leerPedidoMegasur(text)
+    if (web) {
+        console.log(`[processOrderText] pedido web #${web.numero}: ${web.items.length} renglones leídos sin IA`)
+        return await processMatches({
+            customer: web.customer,
+            items: web.items.map((i) => ({ code: i.code, description: i.description, quantity: i.quantity })),
+        })
+    }
     const prompt = `Analyze this message content to extract ALL requested items and quantities.
 The message might be an email, a WhatsApp chat, or an order message.
 
@@ -864,7 +878,9 @@ Devolvé UNICAMENTE las palabras fundamentales sueltas en minúsculas en un JSON
                 originalText: originalTextForFrontend,
                 quantity: cantidad,
                 matchedProduct: match,
-                confidence: confidence
+                confidence: confidence,
+                cantidadLeida,
+                ...(cantidad !== cantidadLeida ? { fraccionAplicada: Number(match?.cantidad_fraccion) || undefined } : {}),
             }
         })
 
@@ -953,6 +969,9 @@ Devolvé UNICAMENTE las palabras fundamentales sueltas en minúsculas en un JSON
  * Extract readable text content from an EML (RFC 822) email string.
  * Handles multipart MIME, quoted-printable, and base64 encoding.
  */
+/** Tope de texto de un mail para la IA: solo contra basura gigante (un pedido de 500 renglones entra holgado) */
+const TOPE_TEXTO_MAIL = 300_000
+
 function extractEmlText(emlRaw: string): string {
     // Decode quoted-printable encoding
     function decodeQP(s: string): string {
@@ -1015,11 +1034,12 @@ function extractEmlText(emlRaw: string): string {
         const boundary = boundaryMatch[1].trim()
         const parts = emlRaw.split(new RegExp(`--${boundary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:--)?`))
         const texts = parts.map(extractPartText).filter(Boolean)
-        if (texts.length > 0) return texts.join("\n").slice(0, 8000)
+        // Antes se cortaba en 8000: un mail largo (texto + HTML) perdía los últimos renglones sin avisar
+        if (texts.length > 0) return texts.join("\n").slice(0, TOPE_TEXTO_MAIL)
     }
 
     // No multipart — treat whole email as a single part
-    return extractPartText(emlRaw) || emlRaw.slice(0, 8000)
+    return extractPartText(emlRaw) || emlRaw.slice(0, TOPE_TEXTO_MAIL)
 }
 
 /**

@@ -910,6 +910,8 @@ async function saveEmailToImports(
         raw_data: {
             description: item.originalText,
             quantity: item.quantity,
+            cantidad_leida: item.cantidadLeida ?? null,
+            fraccion_aplicada: item.fraccionAplicada ?? null,
         },
         status: item.confidence === 'HIGH' ? 'matched' : 'pending',
         candidate_sku_id: item.matchedProduct?.id || null,

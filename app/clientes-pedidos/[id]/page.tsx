@@ -119,6 +119,13 @@ export default function PedidoEditPage() {
     const p = pedRes.data as any
     setPedido(p)
     setItems(itemsRes.data || [])
+    // Lo que se leyó del mail / la importación, por renglón (20261204c). Consulta aparte:
+    // si la columna todavía no existe, la página sigue igual.
+    supabase.from("pedidos_detalle").select("id, cantidad_importada").eq("pedido_id", id).then(({ data, error }: { data: any[] | null; error: any }) => {
+      if (error || !data?.length) return
+      const leida = new Map((data as any[]).map(r => [r.id, r.cantidad_importada]))
+      setItems(prev => prev.map(i => leida.has(i.id) ? { ...i, cantidad_importada: leida.get(i.id) } : i))
+    })
     setItemEdits({})
     setListasPrecio(listasRes.data || [])
     setVendedores(vendRes.data || [])
@@ -903,6 +910,11 @@ export default function PedidoEditPage() {
                         }}
                       />
                       <span className="text-xs text-slate-400">u.</span>
+                      {item.cantidad_importada != null && Number(item.cantidad_importada) !== Number(item.cantidad) && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-orange-100 text-orange-700" title="Cantidad que venía en el mail / la importación">
+                          leído {Number(item.cantidad_importada)}
+                        </span>
+                      )}
                     </div>
 
                     {/* Subtotal */}

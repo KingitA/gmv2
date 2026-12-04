@@ -23,6 +23,9 @@ interface ReviewItem {
   id?: string
   originalText: string
   quantity: number
+  /** Cantidad tal cual vino en el mail / archivo (antes de la fracción mínima) */
+  cantidadLeida?: number | null
+  fraccionAplicada?: number | null
   matchedProduct: {
     id: string
     descripcion: string
@@ -120,6 +123,8 @@ export default function ImportReviewPage() {
         id: ii.id,
         originalText: ii.raw_data?.description || "",
         quantity: ii.raw_data?.quantity || 1,
+        cantidadLeida: ii.raw_data?.cantidad_leida ?? null,
+        fraccionAplicada: ii.raw_data?.fraccion_aplicada ?? null,
         matchedProduct: ii.linkedArticulo ? {
           id: ii.linkedArticulo.id,
           descripcion: ii.linkedArticulo.descripcion,
@@ -618,6 +623,12 @@ export default function ImportReviewPage() {
                                     onChange={(n) => handleQuantityChange(idx, n)}
                                     className="h-7 text-sm text-center w-20"
                                   />
+                                  {item.cantidadLeida != null && item.cantidadLeida !== item.quantity && (
+                                    <div className="mt-1 text-[11px] font-medium leading-tight text-orange-600"
+                                      title={item.fraccionAplicada ? "La cantidad subió al mínimo de la fracción del artículo" : "Cantidad distinta a la leída"}>
+                                      leído {item.cantidadLeida}{item.fraccionAplicada ? ` · fracción ${item.fraccionAplicada}` : ""}
+                                    </div>
+                                  )}
                                 </td>
 
                                 {/* Delete */}
