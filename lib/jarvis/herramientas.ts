@@ -92,10 +92,11 @@ async function rpc<T = Record<string, unknown>>(db: SupabaseClient, fn: string, 
 }
 
 /** Busca por nombre en una tabla chica (zonas, vendedores, proveedores). */
-async function resolverNombre(db: SupabaseClient, tabla: "zonas" | "vendedores" | "proveedores", texto: string, que: string) {
-  const { data, error } = await db.from(tabla).select("id, nombre").ilike("nombre", `%${texto.replace(/[%_]/g, "")}%`).limit(8)
+async function resolverNombre(db: SupabaseClient, tabla: "zonas" | "vendedores" | "proveedores" | "marcas", texto: string, que: string) {
+  const col = tabla === "marcas" ? "descripcion" : "nombre"
+  const { data, error } = await db.from(tabla).select(`id, nombre:${col}`).ilike(col, `%${texto.replace(/[%_]/g, "")}%`).limit(8)
   if (error) throw new Error(error.message)
-  const filas = (data ?? []) as { id: string; nombre: string }[]
+  const filas = ((data ?? []) as unknown) as { id: string; nombre: string }[]
   if (filas.length === 0) throw new ErrorHerramienta(`No encontré ${que} "${texto}".`)
   const exacto = filas.find((f) => f.nombre.toLowerCase() === texto.toLowerCase())
   if (exacto) return exacto
@@ -164,19 +165,19 @@ const indicadoresTablero: Herramienta = {
 }
 
 // ─── 2. Ventas ─────────────────────────────────────────────────────────────
-const AGRUPAR = ["total", "cliente", "articulo", "vendedor", "zona", "proveedor", "categoria", "dia", "semana", "mes"] as const
+const AGRUPAR = ["total", "cliente", "articulo", "vendedor", "zona", "proveedor", "marca", "categoria", "dia", "semana", "mes"] as const
 
 const ventas: Herramienta = {
   nombre: "ventas",
   descripcion:
-    "VENTAS = lo que pidió el cliente (pedidos tomados, no eliminados), NO la facturación (para eso está 'facturacion'). De un período, agrupadas como se pida, con margen y comparación contra el período anterior del mismo largo. 'total' = con IVA; 'neto' = sin IVA. Filtros opcionales por zona, vendedor (viajante), cliente, proveedor o categoría (por nombre).",
+    "VENTAS = lo que pidió el cliente (pedidos tomados, no eliminados), NO la facturación (para eso está 'facturacion'). De un período, agrupadas como se pida, con margen y comparación contra el período anterior del mismo largo. 'total' = con IVA; 'neto' = sin IVA. Se puede agrupar y filtrar por MARCA (la marca de cada artículo vendido; no es lo mismo que el proveedor). Filtros opcionales por zona, vendedor (viajante), cliente, proveedor, marca o categoría (por nombre).",
   esquema: {
     type: "object",
     properties: {
       ...P_PERIODO,
       agrupar_por: { type: "string", enum: [...AGRUPAR] },
       zona: { type: "string" }, vendedor: { type: "string" }, cliente: { type: "string" },
-      proveedor: { type: "string" }, categoria: { type: "string" },
+      proveedor: { type: "string" }, marca: { type: "string" }, categoria: { type: "string" },
       ...P_LIMITE,
     },
     required: ["agrupar_por"],
@@ -191,6 +192,8 @@ const ventas: Herramienta = {
     if (str(p.cliente)) { const c = await resolverCliente(ctx.db, str(p.cliente)!); args.p_cliente_id = c.id; filtros.push(`cliente ${c.nombre}`) }
     if (str(p.proveedor)) { const pr = await resolverNombre(ctx.db, "proveedores", str(p.proveedor)!, "el proveedor"); args.p_proveedor_id = pr.id; filtros.push(`proveedor ${pr.nombre}`) }
     if (str(p.categoria)) { args.p_categoria = `%${str(p.categoria)}%`; filtros.push(`categoría ${str(p.categoria)}`) }
+    if (str(p.marca)) { const m = await resolverNombre(ctx.db, "marcas", str(p.marca)!, "la marca"); args.p_marca_id = m.id; filtros.push(`marca ${m.nombre}`) }
+    if (agrupar === "marca" && !("p_marca_id" in args)) args.p_marca_id = null // la versión vieja de la función no agrupa por marca: que falle a la vista
 
     const esTiempo = ["dia", "semana", "mes"].includes(agrupar)
     const [act, ant] = await Promise.all([
@@ -243,7 +246,7 @@ const ventas: Herramienta = {
     })
     const top = filas.slice(0, lim)
     const resto = filas.slice(lim)
-    const etiquetas: Record<string, string> = { cliente: "Cliente", articulo: "Artículo", vendedor: "Viajante", zona: "Zona", proveedor: "Proveedor", categoria: "Categoría" }
+    const etiquetas: Record<string, string> = { cliente: "Cliente", articulo: "Artículo", vendedor: "Viajante", zona: "Zona", proveedor: "Proveedor", marca: "Marca", categoria: "Categoría" }
     const bloque = tabla(
       `Ventas por ${(etiquetas[agrupar] ?? agrupar).toLowerCase()} — ${r.etiqueta}${filtroTxt}`,
       [
@@ -1089,19 +1092,19 @@ const NOMBRE_TIPO: Record<string, string> = {
 const esRenglonDePlata = (lineaDesc: unknown, artDesc: unknown) =>
   /^BONIF\.\s/i.test(String(lineaDesc ?? "")) || /^BONIFICACI[OÓ]N\b/i.test(String(artDesc ?? ""))
 
-const AGRUPAR_FACT = ["total", "articulo", "proveedor", "cliente", "tipo", "mes"] as const
+const AGRUPAR_FACT = ["total", "articulo", "proveedor", "marca", "cliente", "tipo", "mes"] as const
 
 const facturacion: Herramienta = {
   nombre: "facturacion",
   descripcion:
-    "FACTURACIÓN: los comprobantes que le llegaron al cliente (facturas, presupuestos, notas de débito SUMAN; notas de crédito y reversas RESTAN), con UNIDADES y montos sin IVA, por artículo/código, proveedor, cliente, tipo de comprobante o mes. Usala cuando pregunten 'cuánto facturamos', 'facturación de tal proveedor', 'cuántas unidades se facturaron del código X'. NO es lo mismo que 'ventas' (pedidos que tomó el viajante).",
+    "FACTURACIÓN: los comprobantes que le llegaron al cliente (facturas, presupuestos, notas de débito SUMAN; notas de crédito y reversas RESTAN), con UNIDADES y montos sin IVA, por artículo/código, proveedor, marca, cliente, tipo de comprobante o mes (también filtra por marca). Usala cuando pregunten 'cuánto facturamos', 'facturación de tal proveedor', 'cuántas unidades se facturaron del código X'. NO es lo mismo que 'ventas' (pedidos que tomó el viajante).",
   esquema: {
     type: "object",
     properties: {
       ...P_PERIODO,
       agrupar_por: { type: "string", enum: [...AGRUPAR_FACT] },
       articulo: { type: "string", description: "Código (sku), EAN o descripción" },
-      proveedor: { type: "string" }, cliente: { type: "string" },
+      proveedor: { type: "string" }, marca: { type: "string" }, cliente: { type: "string" },
       ...P_LIMITE,
     },
   },
@@ -1109,7 +1112,7 @@ const facturacion: Herramienta = {
     const r = resolverPeriodo(p as never, "mes_actual", ctx.hoy)
     let agrupar = (AGRUPAR_FACT as readonly string[]).includes(String(p.agrupar_por)) ? String(p.agrupar_por) : "total"
     const filtros: string[] = []
-    let artIds: string[] | null = null, provId: string | null = null, cliId: string | null = null
+    let artIds: string[] | null = null, provId: string | null = null, cliId: string | null = null, marcaId: string | null = null
     if (str(p.articulo)) {
       const b = await buscarArticulos(ctx.db, str(p.articulo)!, 60)
       if (!b.lista.length) throw new ErrorHerramienta(`No encontré ningún artículo "${str(p.articulo)}".`)
@@ -1120,13 +1123,15 @@ const facturacion: Herramienta = {
     }
     if (str(p.proveedor)) { const pr = await resolverNombre(ctx.db, "proveedores", str(p.proveedor)!, "el proveedor"); provId = pr.id; filtros.push(`proveedor ${pr.nombre}`) }
     if (str(p.cliente)) { const c = await resolverCliente(ctx.db, str(p.cliente)!); cliId = c.id; filtros.push(`cliente ${c.nombre}`) }
+    if (str(p.marca)) { const m = await resolverNombre(ctx.db, "marcas", str(p.marca)!, "la marca"); marcaId = m.id; filtros.push(`marca ${m.nombre}`) }
 
     const lineas = await fetchAllRows<any>(() => {
       let q = ctx.db.from("comprobantes_venta_detalle")
-        .select("id, cantidad, precio_total, descripcion, articulo_id, comprobantes_venta!inner(tipo_comprobante, fecha, cliente_id, clientes(nombre)), articulos!inner(sku, descripcion, proveedor_id, proveedor_nombre)")
+        .select("id, cantidad, precio_total, descripcion, articulo_id, comprobantes_venta!inner(tipo_comprobante, fecha, cliente_id, clientes(nombre)), articulos!inner(sku, descripcion, proveedor_id, proveedor_nombre, marca_id, marcas(descripcion))")
         .gte("comprobantes_venta.fecha", r.desde).lte("comprobantes_venta.fecha", r.hasta)
       if (artIds) q = q.in("articulo_id", artIds)
       if (provId) q = q.eq("articulos.proveedor_id", provId)
+      if (marcaId) q = q.eq("articulos.marca_id", marcaId)
       if (cliId) q = q.eq("comprobantes_venta.cliente_id", cliId)
       return q
     }, "id")
@@ -1146,6 +1151,7 @@ const facturacion: Herramienta = {
       const clave =
         agrupar === "articulo" ? `${l.articulos?.sku ?? ""} ${l.articulos?.descripcion ?? ""}`.trim()
         : agrupar === "proveedor" ? l.articulos?.proveedor_nombre ?? "(sin proveedor)"
+        : agrupar === "marca" ? l.articulos?.marcas?.descripcion ?? "(sin marca)"
         : agrupar === "cliente" ? c.clientes?.nombre ?? "(sin nombre)"
         : agrupar === "tipo" ? NOMBRE_TIPO[tipo] ?? tipo
         : agrupar === "mes" ? String(c.fecha ?? "").slice(0, 7)
@@ -1177,7 +1183,7 @@ const facturacion: Herramienta = {
       : { ...tabla(
           `Facturación por ${agrupar === "tipo" ? "tipo de comprobante" : agrupar} — ${r.etiqueta}${filtroTxt}`,
           [
-            { clave: "nombre", titulo: agrupar === "articulo" ? "Artículo" : agrupar === "proveedor" ? "Proveedor" : agrupar === "cliente" ? "Cliente" : agrupar === "tipo" ? "Comprobante" : "Mes" },
+            { clave: "nombre", titulo: agrupar === "articulo" ? "Artículo" : agrupar === "proveedor" ? "Proveedor" : agrupar === "marca" ? "Marca" : agrupar === "cliente" ? "Cliente" : agrupar === "tipo" ? "Comprobante" : "Mes" },
             { clave: "unidades_facturadas", titulo: "Unidades", formato: "numero" },
             { clave: "importe_sin_iva", titulo: "Importe sin IVA", formato: "pesos" },
           ],
