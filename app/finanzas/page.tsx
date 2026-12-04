@@ -82,6 +82,8 @@ export default function FinanzasPage() {
   const [nuevoGastoOpen, setNuevoGastoOpen] = useState(false)
   const [graficoOpen, setGraficoOpen] = useState(false)
   const [bolsaAbierta, setBolsaAbierta] = useState(false)
+  // Tarjeta Inversiones (módulo de inversiones, 04/12/2026). null = sin el módulo (sin permiso o sin la migración): queda la Bolsa vieja
+  const [inv, setInv] = useState<{ totales: any; alertas: number; pendientes: number } | null>(null)
   // Caja de ajustes (P2-03): solo el saldo acá; el detalle en su diálogo
   const [ajustesSaldo, setAjustesSaldo] = useState<number | null>(null)
   const [ajustesOpen, setAjustesOpen] = useState(false)
@@ -98,6 +100,7 @@ export default function FinanzasPage() {
       fetch("/api/finanzas/proyeccion-retenciones").then(r => r.json()).catch(() => ({ proyeccion: {} })),
       fetch("/api/finanzas/panel").then(r => r.json()).catch(() => null),
     ])
+    fetch("/api/finanzas/inversiones?tarjeta=1").then(r => (r.ok ? r.json() : null)).then(d => setInv(d?.totales ? d : null)).catch(() => setInv(null))
     fetch("/api/finanzas/caja-ajustes?solo_saldo=1").then(r => (r.ok ? r.json() : null)).then(d => setAjustesSaldo(d ? Number(d.saldo) : null)).catch(() => setAjustesSaldo(null))
     setCuentas((cajasRes.cuentas || []).filter((c: any) => c.cuenta_tipo !== "BILLETERA"))
     setCheques(chequesRes.cheques || [])
@@ -279,10 +282,10 @@ export default function FinanzasPage() {
           <Tramo label="31 a 60 días" monto={tramos.a60} />
           <Tramo label="Más de 60 días" monto={tramos.mas60} />
         </Saldo>
-        <Saldo titulo="Bolsa" valor={suma(bolsa)} title="Rescate en 24-48 h · no suma al disponible"
+        {inv ? <TarjetaInversiones inv={inv} /> : <Saldo titulo="Bolsa" valor={suma(bolsa)} title="Rescate en 24-48 h · no suma al disponible"
           extraTitulo={<button type="button" onClick={() => setBolsaAbierta(a => !a)} className="text-xs font-semibold text-azul-600 hover:underline">{bolsaAbierta ? "Ocultar" : "Cambiar"}</button>}>
           {bolsaAbierta && bolsa.map(c => <FilaCuenta key={claveCuenta(c)} c={c} />)}
-        </Saldo>
+        </Saldo>}
       </div>
 
       {/* ── Caja de ajustes (P2-03): un número más, sin prioridad; tocándolo, el detalle ── */}
@@ -386,5 +389,38 @@ export default function FinanzasPage() {
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+// ─── Tarjeta Inversiones ─────────────────────────────────────────────────────
+// Lo invertido (propio de la distribuidora, cualquier titular), su equivalente en US$, el resultado
+// calculable, la variación contra la valuación anterior y de cuándo es. Mercado Pago entra acá como
+// inversión pero su saldo YA está en Bancos: se aclara para no sumarlo dos veces.
+function TarjetaInversiones({ inv }: { inv: { totales: any; alertas: number; pendientes: number } }) {
+  const t = inv.totales
+  const res = t.resultado_no_realizado_ars as number | null
+  return (
+    <Link href="/finanzas/inversiones" className="group min-w-0 rounded-xl border border-neutro-200 bg-white px-3.5 py-3 hover:border-azul-300">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-xs font-semibold text-neutro-500">Inversiones</span>
+        <span className="text-xs font-semibold text-azul-600 group-hover:underline">Ver</span>
+      </div>
+      <div className="text-[22px] font-extrabold leading-tight tracking-tight text-azul-900 tabular-nums">{moneda(t.patrimonio_ars, 0)}</div>
+      <div className="mt-1.5 space-y-0 text-[13px]">
+        <div className="flex justify-between px-1 py-0.5"><span className="text-neutro-600">En dólares</span>
+          <span className="font-semibold tabular-nums">{t.patrimonio_usd != null ? `US${moneda(t.patrimonio_usd, 0)}` : "—"}</span></div>
+        <div className="flex justify-between px-1 py-0.5" title="Valuación actual menos costo conocido, solo de los activos con costo">
+          <span className="text-neutro-600">Resultado no realizado</span>
+          <span className={cn("font-semibold tabular-nums", res == null ? "text-neutro-300" : res < 0 ? "text-error-600" : "text-exito-700")}>{res == null ? "no calculable" : moneda(res, 0)}</span></div>
+        <div className="flex justify-between px-1 py-0.5"><span className="text-neutro-600">Variación{t.variacion_desde ? ` desde el ${fechaCorta(t.variacion_desde)}` : ""}</span>
+          <span className={cn("font-semibold tabular-nums", t.variacion_ars == null ? "text-neutro-300" : t.variacion_ars < 0 ? "text-error-600" : "text-exito-700")}>{t.variacion_ars == null ? "—" : moneda(t.variacion_ars, 0)}</span></div>
+        <div className="px-1 pt-1 text-[11px] text-neutro-500">
+          {t.ultima_actualizacion ? <>Actualizado {fechaHora(t.ultima_actualizacion)}</> : "Sin valuaciones todavía"}
+          {t.desactualizado && <span className="ml-1 font-semibold text-ambar-700">· hay carteras desactualizadas</span>}
+          {inv.pendientes > 0 && <span className="ml-1 font-semibold text-ambar-700">· {inv.pendientes} sin clasificar</span>}
+          {t.mp_contado_en_bancos_ars > 0 && <div>Incluye Mercado Pago {moneda(t.mp_contado_en_bancos_ars, 0)} (ya contado en Bancos)</div>}
+        </div>
+      </div>
+    </Link>
   )
 }

@@ -42,7 +42,7 @@ export async function GET() {
     )
 
     return NextResponse.json({
-      posicion: posicion.data || [],
+      posicion: await sinCarterasDeInversion(supabase, (posicion.data || []) as any[]),
       cheques: cheques.data || [],
       verificacion: verificacion.data || null,
       // #40: los choferes son usuarios, no vendedores: la vista mostraba un pedazo del id
@@ -57,4 +57,11 @@ export async function GET() {
     console.error("[finanzas/tablero] error:", error)
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
+}
+
+/** Las carteras del módulo de inversiones se valúan en Finanzas → Inversiones, no por su saldo de kardex. */
+async function sinCarterasDeInversion(supabase: any, filas: any[]): Promise<any[]> {
+  const { data } = await supabase.from("cuentas_inversion").select("*")
+  const carteras = new Set(((data ?? []) as any[]).filter((c) => c.es_cartera).map((c) => c.id))
+  return carteras.size ? filas.filter((f) => !(f.cuenta_tipo === "INVERSION" && carteras.has(f.cuenta_id))) : filas
 }

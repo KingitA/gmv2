@@ -26,13 +26,14 @@ export async function GET() {
       ),
       supabase.from("cajas_financieras").select("id, nombre").eq("activo", true),
       supabase.from("cuentas_bancarias").select("id, nombre").eq("activo", true),
-      supabase.from("cuentas_inversion").select("id, nombre").eq("activo", true),
+      // select("*"): con o sin la migración de inversiones. Las carteras del módulo (es_cartera) se valúan ahí, no por kardex
+      supabase.from("cuentas_inversion").select("*").eq("activo", true),
     ])
 
     const nombres = new Map<string, string>()
     for (const c of cajasRes.data || []) nombres.set(c.id, c.nombre)
     for (const b of bancosRes.data || []) nombres.set(b.id, b.nombre)
-    for (const i of invRes.data || []) nombres.set(i.id, i.nombre)
+    for (const i of (invRes.data || []) as any[]) if (!i.es_cartera) nombres.set(i.id, i.nombre)
 
     // último saldo conocido por cuenta y día (hora Argentina)
     const porDia = new Map<string, Map<string, number>>()

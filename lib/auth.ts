@@ -93,6 +93,8 @@ export const PERMISOS = {
   cargar_cobros: ["admin", "administrativo", "mostrador"],
   /** /caja: confirmar, imputar, dejar a cuenta, anular cobros, rendiciones */
   caja: ["admin"],
+  /** Inversiones (Finanzas → Inversiones, 04/12/2026): ver carteras, importar capturas, registrar operaciones y retiros — solo admin, como Finanzas */
+  inversiones: ["admin"],
   /** Aceptar / rechazar / modificar devoluciones desde el ERP */
   revisar_devoluciones: ["admin", "administrativo"],
   /** Aceptar devoluciones desde depósito (app y pantalla de depósito) */

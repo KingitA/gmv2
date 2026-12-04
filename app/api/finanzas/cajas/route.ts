@@ -25,7 +25,9 @@ export async function GET() {
     const [cajasRes, bancosRes, inversionRes, saldosRes, bancoSaldosRes] = await Promise.all([
       supabase.from("cajas_financieras").select("id, nombre").eq("activo", true).order("nombre"),
       supabase.from("cuentas_bancarias").select("id, nombre, banco, api_banco").eq("activo", true).order("nombre"),
-      supabase.from("cuentas_inversion").select("id, nombre, tipo_instrumento").eq("activo", true).order("nombre"),
+      // select("*"): con o sin la migración de inversiones. Las carteras del módulo (es_cartera) no son cajas:
+      // se valúan en Finanzas → Inversiones y su saldo de kardex solo refleja lo que salió hacia bancos.
+      supabase.from("cuentas_inversion").select("*").eq("activo", true).order("nombre"),
       supabase.from("saldos_financieros").select("cuenta_tipo, cuenta_id, color, saldo, updated_at"),
       // Sin la migración 20261127a la vista no existe: se sigue sin el saldo del banco
       supabase.from("banco_saldo_actual").select("cuenta_bancaria_id, saldo, al, fuente"),
@@ -80,7 +82,7 @@ export async function GET() {
         saldos: saldoDe("BANCO", b.id),
         updated_at: updatedDe("BANCO", b.id),
       })),
-      ...((inversionRes.data as any[]) || []).map((i) => ({
+      ...((inversionRes.data as any[]) || []).filter((i) => !i.es_cartera).map((i) => ({
         cuenta_tipo: "INVERSION",
         cuenta_id: i.id,
         nombre: i.nombre,

@@ -81,6 +81,7 @@ export const SECCIONES: Seccion[] = [
       { label: "Cuentas", href: "/finanzas/cajas", roles: ["admin"] },
       { label: "Control de cuentas corrientes", href: "/finanzas/reconciliacion", roles: ["admin"] },
       { label: "Tablero de tesorería", href: "/finanzas/tablero", roles: ["admin"] },
+      { label: "Inversiones", href: "/finanzas/inversiones", roles: ["admin"] },
     ],
   },
   {

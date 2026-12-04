@@ -30,6 +30,7 @@ import { estadoPlanMes, mesSiguiente } from "@/lib/viajes/plan-mes"
 import { ausenciasEntre } from "@/lib/viajes/calendario-laboral"
 import { crearHerramientasCompras, deudaSegunCuentaCorriente } from "./herramientas-compras"
 import { crearHerramientasBancos } from "./herramientas-bancos"
+import { crearHerramientasInversiones } from "./herramientas-inversiones"
 
 export interface Contexto {
   db: SupabaseClient
@@ -1806,6 +1807,13 @@ const herramientasBancos = crearHerramientasBancos({
   error: (mensaje) => new ErrorHerramienta(mensaje),
 })
 
+// Inversiones (lib/jarvis/herramientas-inversiones.ts): solo lectura y solo admin.
+const herramientasInversiones = crearHerramientasInversiones({
+  esAdmin: veReservados,
+  tabla,
+  error: (mensaje) => new ErrorHerramienta(mensaje),
+})
+
 export const HERRAMIENTAS: Herramienta[] = [
   indicadoresTablero, ventas, deudaClientes, clientesHabitos, fichaCliente, articulosVendidos,
   coberturaStock, proveedores, pagosProveedores, cheques, operacion, comisiones,
@@ -1814,6 +1822,7 @@ export const HERRAMIENTAS: Herramienta[] = [
   facturacion, historiaPedido, cobrosRealizados, ordenesDePago, cambiosArticulo, gastosPagados,
   ...herramientasCompras,
   ...herramientasBancos,
+  ...herramientasInversiones,
 ]
 
 /** Las que escriben en la agenda: /recalcular NUNCA las corre. */
