@@ -232,7 +232,7 @@ export async function POST(req: NextRequest) {
       for (let i = 0; i < updates.length; i += UPDATE_BATCH) {
         const batch = updates.slice(i, i + UPDATE_BATCH)
         const results = await Promise.allSettled(
-          batch.map(u => supabase.from("clientes").update(u.payload).eq("id", u.id))
+          batch.map(u => supabase.from("clientes").update({ ...u.payload, actualizado_por: auth.user?.id ?? null, actualizado_at: new Date().toISOString() }).eq("id", u.id))
         )
         results.forEach((r, j) => {
           const u = batch[j]

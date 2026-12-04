@@ -144,21 +144,39 @@ export async function guardarSegmentacionCliente(
     contado: r.contado ?? null,
   })
 
-  const { error: delP } = await supabase.from("cliente_proveedor_condicion").delete().eq("cliente_id", clienteId)
-  if (delP) throw new Error(delP.message)
-  const { error: delM } = await supabase.from("cliente_marca_condicion").delete().eq("cliente_id", clienteId)
-  if (delM) throw new Error(delM.message)
-
-  const prov = (seg.proveedor || []).filter((r) => r?.ref_id).map((r) => ({ cliente_id: clienteId, proveedor_id: r.ref_id, ...fila(r) }))
-  if (prov.length) {
-    const { error } = await supabase.from("cliente_proveedor_condicion").insert(prov)
-    if (error) throw new Error(error.message)
+  // Solo se toca lo que cambió (no borrar todo y volver a cargar): así el historial
+  // de cambios del cliente (clientes_cambios, 20261204d) anota únicamente lo que alguien cambió.
+  const CAMPOS = ["lista_precio_id", "metodo_facturacion", "dto_general_pct", "dto_viajante_pct", "dto_mercaderia_pct", "contado"] as const
+  const igual = (a: unknown, b: unknown) =>
+    (a ?? null) === (b ?? null) || (a != null && b != null && typeof a !== "boolean" && Number(a) === Number(b) && !isNaN(Number(a)))
+  async function sincronizar(tablaDb: "cliente_proveedor_condicion" | "cliente_marca_condicion", ref: "proveedor_id" | "marca_id", filas: CondicionFichaInput[]) {
+    const deseadas = new Map<string, ReturnType<typeof fila>>()
+    for (const r of filas || []) if (r?.ref_id) deseadas.set(r.ref_id, fila(r))
+    const { data: actuales, error: errA } = await supabase.from(tablaDb).select(`id, ${ref}, ${CAMPOS.join(", ")}`).eq("cliente_id", clienteId)
+    if (errA) throw new Error(errA.message)
+    const vistos = new Set<string>()
+    for (const a of (actuales ?? []) as any[]) {
+      const refId = a[ref] as string
+      const quiero = deseadas.get(refId)
+      if (!quiero || vistos.has(refId)) {
+        const { error } = await supabase.from(tablaDb).delete().eq("id", a.id)
+        if (error) throw new Error(error.message)
+        continue
+      }
+      vistos.add(refId)
+      if (CAMPOS.some((c) => !igual(a[c], quiero[c]))) {
+        const { error } = await supabase.from(tablaDb).update(quiero).eq("id", a.id)
+        if (error) throw new Error(error.message)
+      }
+    }
+    const nuevas = [...deseadas.entries()].filter(([refId]) => !vistos.has(refId)).map(([refId, f]) => ({ cliente_id: clienteId, [ref]: refId, ...f }))
+    if (nuevas.length) {
+      const { error } = await supabase.from(tablaDb).insert(nuevas)
+      if (error) throw new Error(error.message)
+    }
   }
-  const marca = (seg.marca || []).filter((r) => r?.ref_id).map((r) => ({ cliente_id: clienteId, marca_id: r.ref_id, ...fila(r) }))
-  if (marca.length) {
-    const { error } = await supabase.from("cliente_marca_condicion").insert(marca)
-    if (error) throw new Error(error.message)
-  }
+  await sincronizar("cliente_proveedor_condicion", "proveedor_id", seg.proveedor)
+  await sincronizar("cliente_marca_condicion", "marca_id", seg.marca)
   revalidatePath(`/clientes/${clienteId}`)
   return { success: true }
 }

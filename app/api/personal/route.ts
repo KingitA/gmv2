@@ -226,7 +226,7 @@ export async function PATCH(request: NextRequest) {
 
     const { error: errU } = await db
       .from("clientes")
-      .update({ es_empleado: esEmpleado, empleado_usuario_id: usuarioFinal })
+      .update({ es_empleado: esEmpleado, empleado_usuario_id: usuarioFinal, actualizado_por: auth.user.id, actualizado_at: new Date().toISOString() })
       .eq("id", clienteId)
     if (errU) {
       if ((errU as any).code === "23505") {

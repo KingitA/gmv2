@@ -1669,6 +1669,128 @@ const cambiosArticulo: Herramienta = {
   },
 }
 
+// ─── Cambios en la ficha de los CLIENTES (datos, descuentos, condiciones): quién y cuándo ──
+const SECCION_CLIENTE: Record<string, string> = {
+  ficha: "ficha", descuentos: "descuentos", condicion_marca: "condición por marca", condicion_proveedor: "condición por proveedor",
+}
+const cambiosCliente: Herramienta = {
+  nombre: "cambios_clientes",
+  descripcion:
+    "Cambios en los CLIENTES: cualquier dato de la ficha (nombre, CUIT, dirección, código postal, teléfono, mail, vendedor, listas, método de facturación, condición de pago, IIBB, entrega, retención, alta y baja…), sus DESCUENTOS (general, viajante, mercadería, contado, por segmento: limpieza/bazar, perf0, perf+) y sus condiciones por marca o por proveedor: qué cambió, cómo estaba, cómo quedó, CUÁNDO y QUIÉN. Sirve para uno ('¿quién le puso 10% de viajante al 646?') y para todos ('¿qué clientes se modificaron hoy?', '¿qué tocó Pía esta semana?'). El cliente es OPCIONAL (nombre o código).",
+  esquema: {
+    type: "object",
+    properties: {
+      ...P_PERIODO,
+      cliente: { type: "string", description: "Opcional: nombre o código del cliente" },
+      dato: { type: "string", enum: ["cualquiera", "descuentos", "condiciones", "ficha"], description: "'descuentos' = descuentos del cliente; 'condiciones' = por marca/proveedor; 'ficha' = el resto de los datos" },
+      buscar: { type: "string", description: "Opcional: palabra del dato que cambió (ej. 'código postal', 'viajante', 'lista', 'vendedor')" },
+      persona: { type: "string", description: "Opcional: solo los cambios que hizo esta persona" },
+      ...P_LIMITE,
+    },
+  },
+  async ejecutar(ctx, p) {
+    const sinPeriodo = !p.periodo && !p.desde
+    const r = sinPeriodo
+      ? { desde: sumarDiasISO(ctx.hoy, str(p.cliente) ? -365 : -6), hasta: ctx.hoy, etiqueta: str(p.cliente) ? "último año" : "últimos 7 días" }
+      : resolverPeriodo(p as never, "ultimos_7_dias" as never, ctx.hoy)
+    const desde = inicioDiaAR(r.desde), hasta = finDiaAR(r.hasta)
+    const filtros: string[] = []
+    let cli: { id: string; nombre: string } | null = null
+    if (str(p.cliente)) { cli = await resolverCliente(ctx.db, str(p.cliente)!); filtros.push(`cliente ${cli.nombre}`) }
+    const dato = String(p.dato || "cualquiera")
+    const secciones = dato === "descuentos" ? ["descuentos"] : dato === "condiciones" ? ["condicion_marca", "condicion_proveedor"] : dato === "ficha" ? ["ficha"] : null
+    if (secciones) filtros.push(dato)
+
+    type Fila = { _t: string; cuando: string | null; cliente: string; seccion: string; dato: string; antes: string | null; despues: string | null; quien: string; _uid: string | null; _cli: string; _via: string | null }
+    const filas: Fila[] = []
+    let hayRegistro = true
+    let primeroRegistro: string | null = null
+    try {
+      const cambios = await fetchAllRows<any>(() => {
+        let q = ctx.db.from("clientes_cambios").select("id, cliente_id, seccion, campo, dato, antes, despues, usuario_id, via, cambiado_at")
+          .gte("cambiado_at", desde).lte("cambiado_at", hasta)
+        if (cli) q = q.eq("cliente_id", cli.id)
+        if (secciones) q = q.in("seccion", secciones)
+        return q
+      }, "id")
+      for (const c of cambios) filas.push({ _t: c.cambiado_at, cuando: cuando(c.cambiado_at), cliente: "", seccion: SECCION_CLIENTE[c.seccion] ?? c.seccion, dato: c.dato, antes: valorLindo(c.antes), despues: valorLindo(c.despues), quien: "", _uid: c.usuario_id, _cli: c.cliente_id, _via: c.via })
+      const { data: pr } = await ctx.db.from("clientes_cambios").select("cambiado_at").order("cambiado_at").limit(1)
+      primeroRegistro = (pr?.[0] as any)?.cambiado_at ?? null
+    } catch (e) {
+      if (!faltaEnLaBase(e)) throw e
+      hayRegistro = false
+    }
+
+    // Antes del registro: los descuentos guardan cuándo se cargaron (sin quién)
+    const corte = primeroRegistro && primeroRegistro < hasta ? primeroRegistro : hasta
+    if (cli && (!secciones || secciones.includes("descuentos")) && desde < corte) {
+      const { data: bon } = await ctx.db.from("bonificaciones").select("tipo, segmento, porcentaje, proveedor_id, created_at")
+        .eq("cliente_id", cli.id).gte("created_at", desde).lt("created_at", corte).limit(500)
+      const seg = (s: string | null) => (s === "limpieza_bazar" ? "limpieza/bazar" : s === "perf_plus" ? "perf+" : s ?? "todos los segmentos")
+      for (const b of (bon ?? []) as any[]) filas.push({ _t: b.created_at, cuando: cuando(b.created_at), cliente: "", seccion: "descuentos", dato: `descuento ${b.tipo} (${seg(b.segmento)})${b.proveedor_id ? " · por proveedor" : ""}`, antes: null, despues: `${valorLindo(b.porcentaje)}%`, quien: "no se registraba quién (antes del 04/12/2026)", _uid: null, _cli: cli.id, _via: null })
+    }
+
+    // Nombres de clientes y de personas
+    const idsCli = [...new Set(filas.map((f) => f._cli))]
+    const nomCli = new Map<string, string>()
+    if (cli) nomCli.set(cli.id, cli.nombre)
+    const faltan = idsCli.filter((id) => !nomCli.has(id))
+    if (faltan.length) {
+      const cs = await fetchByIds<any>((chunk) => ctx.db.from("clientes").select("id, nombre, nombre_razon_social, codigo_cliente").in("id", chunk), faltan)
+      for (const c of cs) nomCli.set(c.id, `${c.codigo_cliente ? c.codigo_cliente + " - " : ""}${c.nombre || c.nombre_razon_social || "(sin nombre)"}`)
+    }
+    const nom = await nombresDeUsuarios(ctx.db, filas.map((f) => f._uid))
+    for (const f of filas) {
+      f.cliente = nomCli.get(f._cli) ?? "cliente borrado"
+      if (!f.quien) f.quien = f._uid ? nom.get(f._uid) ?? "usuario desconocido" : f._via === "service_role" || f._via === "postgres" ? "el sistema (no anotó persona)" : "no quedó registrado"
+    }
+
+    let lista = filas
+    const buscar = str(p.buscar)?.toLowerCase()
+    if (buscar) { lista = lista.filter((f) => f.dato.toLowerCase().includes(buscar)); filtros.push(`"${str(p.buscar)}"`) }
+    const persona = str(p.persona)?.toLowerCase()
+    if (persona) { lista = lista.filter((f) => f.quien.toLowerCase().includes(persona)); filtros.push(`hechos por ${str(p.persona)}`) }
+    lista.sort((a, b) => String(b._t).localeCompare(String(a._t)))
+
+    // Último que tocó la ficha (sello viejo), útil para lo anterior al registro
+    let ultimo: { quien: string; cuando: string | null } | undefined
+    if (cli) {
+      const { data: c } = await ctx.db.from("clientes").select("actualizado_por, actualizado_at").eq("id", cli.id).maybeSingle()
+      if ((c as any)?.actualizado_at) {
+        const n = await nombresDeUsuarios(ctx.db, [(c as any).actualizado_por])
+        ultimo = { quien: (c as any).actualizado_por ? n.get((c as any).actualizado_por) ?? "usuario desconocido" : "no quedó registrado", cuando: cuando((c as any).actualizado_at) }
+      }
+    }
+
+    const porQuien = new Map<string, { cambios: number; clientes: Set<string> }>()
+    for (const f of lista) {
+      const x = porQuien.get(f.quien) ?? { cambios: 0, clientes: new Set<string>() }
+      x.cambios++; x.clientes.add(f.cliente); porQuien.set(f.quien, x)
+    }
+    const lim = limite(p.limite, 40, 50)
+    const limpio = lista.slice(0, lim).map(({ _t, _uid, _cli, _via, ...f }) => f)
+    const filtroTxt = filtros.length ? ` (${filtros.join(", ")})` : ""
+    const bloque = tabla(
+      `Cambios en clientes — ${r.etiqueta}${filtroTxt}`,
+      [{ clave: "cuando", titulo: "Cuándo" }, { clave: "cliente", titulo: "Cliente" }, { clave: "dato", titulo: "Dato" }, { clave: "antes", titulo: "Antes" }, { clave: "despues", titulo: "Después" }, { clave: "quien", titulo: "Quién" }],
+      limpio,
+      { nota: `${lista.length > lim ? `Se muestran ${lim} de ${lista.length} cambios. ` : ""}${hayRegistro ? "Quién cambió cada dato del cliente se anota desde el 04/12/2026; antes solo queda cuándo se cargó cada descuento (sin quién) y el último que tocó la ficha." : "Todavía no se anota quién (falta la migración 20261204d)."}` },
+    )
+    return {
+      consultado: `Cambios en clientes ${r.etiqueta}${filtroTxt}`,
+      datos: {
+        periodo: { desde: r.desde, hasta: r.hasta, etiqueta: r.etiqueta },
+        cambios: lista.length, clientes_cambiados: new Set(lista.map((f) => f.cliente)).size,
+        por_quien: [...porQuien.entries()].map(([quien, x]) => ({ quien, cambios: x.cambios, clientes: x.clientes.size })).sort((a, b) => b.cambios - a.cambios),
+        ultimo_que_toco_la_ficha: ultimo,
+        filas: limpio,
+        sin_cambios: lista.length === 0 ? `No hay cambios registrados ${r.etiqueta}${filtroTxt}.` : undefined,
+      },
+      bloques: [{ ...bloque, recalcular: { herramienta: "cambios_clientes", parametros: { ...p } } }],
+    }
+  },
+}
+
 // ─── 28. Vencimientos pagados (gastos, servicios, impuestos…): quién pagó ──
 /** Sueldos y socios: solo los ve un admin (lib/finanzas/tipos-reservados). */
 async function veReservados(ctx: Contexto): Promise<boolean> {
@@ -1825,7 +1947,7 @@ export const HERRAMIENTAS: Herramienta[] = [
   coberturaStock, proveedores, pagosProveedores, cheques, operacion, comisiones,
   agendarRecordatorio, proponerDecision, verAgenda, historialDecisionesH, clientesRetenidos,
   indicadoresExternos, insumosProveedor, clasificacionArticulos, calendarioViajes, ausenciasPersonal,
-  facturacion, historiaPedido, cobrosRealizados, ordenesDePago, cambiosArticulo, gastosPagados,
+  facturacion, historiaPedido, cobrosRealizados, ordenesDePago, cambiosArticulo, cambiosCliente, gastosPagados,
   ...herramientasCompras,
   ...herramientasBancos,
   ...herramientasInversiones,

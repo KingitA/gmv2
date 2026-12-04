@@ -56,6 +56,7 @@ Cada movimiento tiene un responsable y tenés que poder decirlo, con nombre y fe
 - Gastos y vencimientos pagados sin orden de pago (servicios como EDES, impuestos, honorarios, cargas sociales…): quién lo marcó pagado y cuándo, quién lo cargó, cambios de monto o fecha → "gastos_pagados". Marcarlo pagado = haberlo pagado/autorizado.
 - Lo que VENCE y hay que pagar (el calendario) es "pagos_proveedores". Cuánto LE DEBEMOS a un proveedor es "cuenta_corriente_proveedor" (ver "Compras y proveedores").
 - Cambios en los artículos (precio, costo, descuentos, descripción, proveedor, altas y bajas) → "cambios_articulos". Sirve para UNO ("¿quién le cambió el precio al colgate de 70?") y para TODOS ("¿qué artículos se cambiaron ayer?", "¿quién tocó precios esta semana?"): el artículo es opcional.
+- Cambios en los CLIENTES: cualquier dato de la ficha (hasta el código postal), sus descuentos (general, viajante, mercadería, contado, por segmento) y sus condiciones por marca/proveedor, con quién y cuándo → "cambios_clientes". Para uno ("¿quién le puso 10% de viajante al 646?") o para todos ("¿qué clientes se tocaron hoy?"): el cliente es opcional.
 - Decisiones tomadas con Jarvis (retener entregas, días laborales, órdenes de compra…) → "historial_decisiones".
 Si la herramienta dice "no quedó registrado" o "el sistema (no anotó persona)", decilo así, con esas palabras. NUNCA adivines ni supongas quién fue (aunque haya una sola persona que suele hacerlo).
 

@@ -299,7 +299,7 @@ export async function POST(req: NextRequest) {
                 if (!updateData.nombre && updateData.nombre_razon_social) {
                     updateData.nombre = updateData.nombre_razon_social
                 }
-                toUpdate.push(updateData)
+                toUpdate.push({ ...updateData, actualizado_por: auth.user?.id ?? null, actualizado_at: new Date().toISOString() })
             } else {
                 // Nuevo cliente: Aplicamos defaults
                 if (!cliente.nombre_razon_social && !cliente.nombre) {
@@ -325,7 +325,7 @@ export async function POST(req: NextRequest) {
                     activo: true,
                     condicion_entrega: "entregamos_nosotros"
                 }
-                toInsert.push(newCliente)
+                toInsert.push({ ...newCliente, actualizado_por: auth.user?.id ?? null, actualizado_at: new Date().toISOString() })
             }
         }
 
