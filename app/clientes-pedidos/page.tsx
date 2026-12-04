@@ -777,11 +777,20 @@ export default function ClientesPedidosPage() {
       // misma resolución que el motor de precios y que el modal del listado.
       const desc = await calcularDescuentosPedido(supabase, pedido.id, pedido.cliente_id, listaName)
       const bonifLines = (segKey: string | null) => {
-        const lineas = segKey
-          ? (desc.segs.find(s => s.key === segKey)?.lineas ?? [])
-          : Array.from(new Set(desc.segs.flatMap(s => s.lineas)))
-        if (lineas.length === 0) return ""
-        return `<div style="font-size:12px;color:#c2410c;font-weight:bold;margin-top:2px;">${lineas.join(" · ")}</div>`
+        const estilo = "font-size:12px;color:#c2410c;font-weight:bold;margin-top:2px;"
+        if (segKey) {
+          const lineas = desc.segs.find(s => s.key === segKey)?.lineas ?? []
+          return lineas.length ? `<div style="${estilo}">${lineas.join(" · ")}</div>` : ""
+        }
+        // Cliente sin listas por segmento: igual que el modal, cada descuento con SU segmento.
+        // Solo si los tres segmentos tienen exactamente lo mismo va sin aclarar (vale para todo).
+        const conDesc = desc.segs.filter(s => s.lineas.length > 0)
+        if (conDesc.length === 0) return ""
+        const textoDe = (s: { lineas: string[] }) => s.lineas.join(" · ")
+        if (conDesc.length === desc.segs.length && conDesc.every(s => textoDe(s) === textoDe(conDesc[0]))) {
+          return `<div style="${estilo}">${textoDe(conDesc[0])}</div>`
+        }
+        return conDesc.map(s => `<div style="${estilo}"><span style="font-size:10px;text-transform:uppercase;">${s.label}:</span> ${textoDe(s)}</div>`).join("")
       }
 
       // Siempre cargar los detalles frescos de la DB por pedido.id: el estado
