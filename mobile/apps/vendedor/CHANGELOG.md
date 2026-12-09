@@ -3,6 +3,10 @@
 Formato: una sección por versión publicada (la agrega `npm run build:apks` con el
 texto de `--notas`). Más nueva arriba.
 
+## v0.4.22 (versionCode 31) — 2026-12-09
+
+- Botón − en Confirmar pedido para restar de a una fracción o bulto
+
 ## v0.4.21 (versionCode 30) — 2026-12-09
 
 - El + suma de a una fracción (o bulto); Confirmar pedido con foto, sku y marca
