@@ -208,6 +208,11 @@ export const minimoDe = (a: { cantidad_fraccion?: number | null } | null | undef
 export const pasoMas = (a: { cantidad_fraccion?: number | null; unidades_por_bulto?: number | null }, bultos: boolean): number =>
   bultos && Number(a.unidades_por_bulto) > 1 ? Math.trunc(Number(a.unidades_por_bulto)) : minimoDe(a)
 export const sumarPaso = (actual: number, paso: number): number => (actual > 0 ? actual : 0) + Math.max(1, paso)
+/**
+ * Botón "−" de Confirmar pedido (Juan, 09/12/2026): resta de a una fracción (o bulto) sin bajar
+ * de la primera fracción/bulto; para sacar el artículo está el 🗑.
+ */
+export const restarPaso = (actual: number, paso: number): number => Math.max(Math.max(1, paso), actual - Math.max(1, paso))
 
 /** Unidades a sumar para que la línea (lo que ya tenía + lo nuevo) llegue al mínimo. */
 export const aSumarConMinimo = (yaTenia: number, nuevas: number, minimo: number): number =>

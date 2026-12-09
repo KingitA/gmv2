@@ -3,7 +3,7 @@ import { ORDENES, type OrdenArticulos } from "@gm/vendedor"
 import { numero, parseMonto } from "@gm/formato"
 import type { Articulo } from "../../datasets"
 import type { Precio } from "../../datos/precios"
-import { minimoDe, pasoMas, sumarPaso } from "../../datos/borradores"
+import { minimoDe, pasoMas, restarPaso, sumarPaso } from "../../datos/borradores"
 import { formatCurrency } from "../../ui"
 import { useAbiertos, type DescuentosArticulo } from "./contexto"
 
@@ -82,6 +82,17 @@ export function FilaArticulo({ a, precio, descuentos, enCarrito, renglon, onAbri
     else if (nuevo !== enCarrito) onActualizar(nuevo)
   }
 
+  // "−" (solo en Confirmar pedido): una fracción (o bulto) menos, sin bajar de la primera
+  const actual = editando ? unidades : enCarrito || 0
+  const menos = () => {
+    if (!conPrecio || !actual) return
+    const nuevo = restarPaso(actual, pasoMas(a, bultos))
+    setEditando(false)
+    setCant(bultos && ub > 1 ? numero(nuevo / ub, 0, 3) : numero(nuevo, 0, 3))
+    if (!enCarrito) onAgregar(nuevo)
+    else if (nuevo !== enCarrito) onActualizar(nuevo)
+  }
+
   const confirmar = () => {
     setEditando(false)
     if (!enCarrito) {
@@ -110,11 +121,11 @@ export function FilaArticulo({ a, precio, descuentos, enCarrito, renglon, onAbri
           {a.marca ? ` · ${a.marca}` : ""}
           {a.unidades_por_bulto ? ` · x${a.unidades_por_bulto}` : ""}
         </p>
-        <p className="truncate text-[11px]">
+        <p className={`${renglon ? "" : "truncate "}text-[11px]`}>
           {renglon ? (
             <>
-              <span className="text-gray-500">{formatCurrency(renglon.cu)} c/u</span>
-              <span className="font-bold text-gray-900"> · {formatCurrency(renglon.total)}</span>
+              <span className="whitespace-nowrap text-gray-500">{formatCurrency(renglon.cu)} c/u</span>
+              <span className="whitespace-nowrap font-bold text-gray-900"> · {formatCurrency(renglon.total)}</span>
             </>
           ) : !precio ? (
             <span className="text-gray-400">Sin precio en este equipo</span>
@@ -131,6 +142,9 @@ export function FilaArticulo({ a, precio, descuentos, enCarrito, renglon, onAbri
         </p>
       </button>
       <div className="flex shrink-0 items-center gap-1">
+        {renglon && (
+          <button onPointerDown={sinRobarFoco} onMouseDown={sinRobarFoco} onClick={menos} disabled={!conPrecio || actual <= pasoMas(a, bultos)} className="h-11 w-10 self-start rounded-lg bg-gray-100 text-xl font-bold leading-none text-gray-700 disabled:text-gray-300" aria-label={bultos ? "Restar un bulto" : "Restar una fracción"}>−</button>
+        )}
         <div className="flex flex-col items-center gap-0.5">
           <input
             value={cant}
