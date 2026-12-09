@@ -201,6 +201,14 @@ export function conCantidad(b: Borrador, articuloId: string, cantidad: number): 
 export const minimoDe = (a: { cantidad_fraccion?: number | null } | null | undefined): number =>
   Number(a?.cantidad_fraccion) > 1 ? Math.trunc(Number(a!.cantidad_fraccion)) : 1
 
+/**
+ * Botón "+" del catálogo (Juan, 09/12/2026): salta de a una fracción (o de a un bulto si está
+ * tildado "bultos"). Vacío o 0 ⇒ la primera fracción/bulto; con unidades ⇒ una más.
+ */
+export const pasoMas = (a: { cantidad_fraccion?: number | null; unidades_por_bulto?: number | null }, bultos: boolean): number =>
+  bultos && Number(a.unidades_por_bulto) > 1 ? Math.trunc(Number(a.unidades_por_bulto)) : minimoDe(a)
+export const sumarPaso = (actual: number, paso: number): number => (actual > 0 ? actual : 0) + Math.max(1, paso)
+
 /** Unidades a sumar para que la línea (lo que ya tenía + lo nuevo) llegue al mínimo. */
 export const aSumarConMinimo = (yaTenia: number, nuevas: number, minimo: number): number =>
   Math.max(nuevas, minimo - yaTenia)

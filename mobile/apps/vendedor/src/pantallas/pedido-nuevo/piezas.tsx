@@ -3,7 +3,7 @@ import { ORDENES, type OrdenArticulos } from "@gm/vendedor"
 import { numero, parseMonto } from "@gm/formato"
 import type { Articulo } from "../../datasets"
 import type { Precio } from "../../datos/precios"
-import { minimoDe } from "../../datos/borradores"
+import { minimoDe, pasoMas, sumarPaso } from "../../datos/borradores"
 import { formatCurrency } from "../../ui"
 import { useAbiertos, type DescuentosArticulo } from "./contexto"
 
@@ -14,14 +14,18 @@ import { useAbiertos, type DescuentosArticulo } from "./contexto"
 /**
  * Fila compacta del catálogo: miniatura (tap = foto grande) · descripción · -oferta% ·
  * sku · marca · x u/bulto · CC / Ctdo, y a la derecha la casilla de cantidad con
- * "bultos" + botón agregar. Verde = ya está en el pedido (muestra unidades).
+ * "bultos" + botón "+". Lo escrito se carga solo al salir de la casilla; el "+" salta de a una
+ * fracción (o de a un bulto con "bultos" tildado) y carga en el momento (Juan, 09/12/2026).
+ * Verde = ya está en el pedido (muestra unidades).
  * Con descuentos del cliente (general / viajante / mercadería) se ve el precio de lista y
  * debajo cada descuento con el precio que le queda: "CC $2.000 · Ctdo $1.800" →
  * "−10% viajante  CC $1.800 · Ctdo $1.620" (Juan, 03/11/2026).
  */
-export function FilaArticulo({ a, precio, descuentos, enCarrito, onAbrir, onZoom, onAgregar, onActualizar, onQuitar }: {
+export function FilaArticulo({ a, precio, descuentos, enCarrito, renglon, onAbrir, onZoom, onAgregar, onActualizar, onQuitar }: {
   a: Articulo
   precio: Precio | null
+  /** Confirmar pedido: precio del renglón (c/u y total) en vez de CC/Ctdo; la fila nunca se oculta */
+  renglon?: { cu: number; total: number } | null
   descuentos?: DescuentosArticulo | null
   enCarrito?: number
   onAbrir: () => void
@@ -36,14 +40,22 @@ export function FilaArticulo({ a, precio, descuentos, enCarrito, onAbrir, onZoom
 
   // La casilla refleja lo que ya está en el pedido (en unidades, en verde).
   // Mientras el vendedor edita, manda lo que tipea.
+  // Con "bultos" tildado y una cantidad justa de bultos, se sigue viendo en bultos (para que
+  // el "+" siga sumando bultos); si no, lo agregado se muestra en unidades.
   useEffect(() => {
     if (!editando) {
-      setCant(enCarrito ? numero(enCarrito, 0, 3) : "")
-      if (enCarrito) setBultos(false) // lo agregado se muestra SIEMPRE en unidades
+      const ubx = a.unidades_por_bulto || 1
+      if (enCarrito && bultos && ubx > 1 && enCarrito % ubx === 0) setCant(numero(enCarrito / ubx, 0, 3))
+      else {
+        setCant(enCarrito ? numero(enCarrito, 0, 3) : "")
+        if (enCarrito) setBultos(false)
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enCarrito, editando])
 
-  if (precio && precio.precio <= 0) return null
+  if (!renglon && precio && precio.precio <= 0) return null
+  const conPrecio = !!precio || !!renglon
   const ub = a.unidades_por_bulto || 1
   const n = parseMonto(cant) ?? NaN
   const unidades = Number.isFinite(n) && n > 0 ? (bultos ? n * ub : n) : 0
@@ -59,6 +71,16 @@ export function FilaArticulo({ a, precio, descuentos, enCarrito, onAbrir, onZoom
   // Los botones y "bultos" no le sacan el foco a la casilla: si no, al tocar "+" primero se
   // cargaría por el blur y el mismo botón (ya "🗑") recibiría el toque.
   const sinRobarFoco = (e: { preventDefault(): void }) => e.preventDefault()
+
+  // "+": una fracción (o un bulto) más sobre lo escrito o lo que ya está; carga en el momento
+  const mas = () => {
+    if (!conPrecio) return
+    const nuevo = sumarPaso(editando ? unidades : enCarrito || 0, pasoMas(a, bultos))
+    setEditando(false)
+    setCant(bultos && ub > 1 ? numero(nuevo / ub, 0, 3) : numero(nuevo, 0, 3))
+    if (!enCarrito) onAgregar(nuevo)
+    else if (nuevo !== enCarrito) onActualizar(nuevo)
+  }
 
   const confirmar = () => {
     setEditando(false)
@@ -89,7 +111,12 @@ export function FilaArticulo({ a, precio, descuentos, enCarrito, onAbrir, onZoom
           {a.unidades_por_bulto ? ` · x${a.unidades_por_bulto}` : ""}
         </p>
         <p className="truncate text-[11px]">
-          {!precio ? (
+          {renglon ? (
+            <>
+              <span className="text-gray-500">{formatCurrency(renglon.cu)} c/u</span>
+              <span className="font-bold text-gray-900"> · {formatCurrency(renglon.total)}</span>
+            </>
+          ) : !precio ? (
             <span className="text-gray-400">Sin precio en este equipo</span>
           ) : precio.especial ? (
             <span className="font-bold text-gray-700">{formatCurrency(precio.precioNeto)} <span className="text-orange-500">+IVA</span></span>
@@ -114,7 +141,7 @@ export function FilaArticulo({ a, precio, descuentos, enCarrito, onAbrir, onZoom
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur() } }}
             inputMode="decimal"
             placeholder="0"
-            disabled={!precio}
+            disabled={!conPrecio}
             className={`w-14 rounded-md border px-1.5 py-1.5 text-center text-sm font-bold ${enCarrito ? "border-emerald-500 bg-emerald-50 text-emerald-700" : "border-gray-300 text-gray-900"}`}
             aria-label="Cantidad"
           />
@@ -123,13 +150,12 @@ export function FilaArticulo({ a, precio, descuentos, enCarrito, onAbrir, onZoom
             bultos{bultos && ub > 1 && unidades > 0 ? ` (=${unidades} u)` : ""}
           </label>
         </div>
-        {!enCarrito ? (
-          <button onPointerDown={sinRobarFoco} onMouseDown={sinRobarFoco} onClick={confirmar} disabled={unidades <= 0 || !precio} className="h-11 w-10 rounded-lg bg-emerald-600 text-xl font-bold leading-none text-white disabled:bg-gray-200 disabled:text-gray-400" aria-label="Agregar al pedido">+</button>
-        ) : cambiado || editando ? (
-          <button onPointerDown={sinRobarFoco} onMouseDown={sinRobarFoco} onClick={confirmar} className="h-11 w-10 rounded-lg bg-emerald-600 text-lg font-bold leading-none text-white" aria-label={unidades <= 0 ? "Quitar del pedido" : "Confirmar cantidad"}>✓</button>
-        ) : (
-          <button onPointerDown={sinRobarFoco} onMouseDown={sinRobarFoco} onClick={onQuitar} className="h-11 w-10 rounded-lg border border-red-200 bg-white text-lg leading-none text-red-600" aria-label="Quitar del pedido">🗑</button>
-        )}
+        <div className="flex flex-col items-center gap-0.5">
+          <button onPointerDown={sinRobarFoco} onMouseDown={sinRobarFoco} onClick={mas} disabled={!conPrecio} className="h-11 w-10 rounded-lg bg-emerald-600 text-xl font-bold leading-none text-white disabled:bg-gray-200 disabled:text-gray-400" aria-label={bultos ? "Sumar un bulto" : "Sumar una fracción"}>+</button>
+          {enCarrito && !editando ? (
+            <button onPointerDown={sinRobarFoco} onMouseDown={sinRobarFoco} onClick={onQuitar} className="h-6 w-10 text-sm leading-none text-red-600" aria-label="Quitar del pedido">🗑</button>
+          ) : null}
+        </div>
       </div>
     </div>
   )

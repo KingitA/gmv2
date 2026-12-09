@@ -10,7 +10,7 @@ import { useClientes, useCuenta, useEncolar, useProveedores, useTaxonomia } from
 import { preciosAl, usePreciosVencidos } from "../../datos/precios"
 import { formatCurrency, HojaConfirmar, Pantalla, SinDescargar, useBusqueda, useFotoZoom, useVolver, Vacio } from "../../ui"
 import { IconoCategoria, TINTE_HABITUALES, TINTE_NOVEDADES, TINTE_OFERTAS, tinteRubro, type Tinte } from "./catalogo-ui"
-import { usePedidoEnCurso, useVer } from "./contexto"
+import { usePedidoEnCurso, useVer, type LineaCarrito } from "./contexto"
 import { condParaServidor, fmtSeg } from "./Marco"
 import { mensajeFaltaListaMetodo } from "@gm/pricing"
 import { CuadroSegmentos, textoSegmentos } from "../segmentos-ui"
@@ -447,8 +447,19 @@ export function armarPedido(p: ReturnType<typeof usePedidoEnCurso>, rt: ReturnTy
   }
 }
 
+/** Renglón de un pedido ya guardado cuyo artículo no está en el catálogo del equipo. */
+function articuloDeLinea(i: LineaCarrito): Articulo {
+  return {
+    id: i.articuloId, sku: i.art.sku, ean13: null, descripcion: i.art.descripcion, unidades_por_bulto: i.art.unidades_por_bulto, stock_disponible: 0,
+    descuento_propio: 0, iva_ventas: null, marca: null, proveedor: null, imagen_url: i.art.imagen_url, rubro_id: null, categoria_id: null, subcategoria_id: null,
+    rubro_nombre: null, categoria_nombre: null, subcategoria_nombre: null, proveedor_id: null, marca_id: null, codigo_bulto: null, sigla: null, created_at: null,
+  }
+}
+
 export function Carrito() {
   const p = usePedidoEnCurso()
+  const { abrir } = useVer()
+  const foto = useFotoZoom()
   const rt = useRuntime()
   const navigate = useNavigate()
   const volver = useVolver()
@@ -536,29 +547,26 @@ export function Carrito() {
       <p className="bg-slate-800 px-4 py-1 text-xs text-slate-200">{p.cliente.nombre}{p.borrador?.numeroPedido ? ` · Pedido Nº ${p.borrador.numeroPedido}` : ""}</p>
       <div className="mx-auto w-full max-w-2xl space-y-4 p-4">
         {p.lineas.length === 0 && <Vacio icono="🛒">El pedido no tiene artículos.</Vacio>}
-        {p.lineas.map((i) => (
-          <div key={i.articuloId} className="rounded-xl border border-gray-200 bg-white p-3">
-            <div className="flex items-start justify-between gap-2">
-              <p className="flex-1 text-sm font-bold leading-snug text-gray-900">{i.art.descripcion}</p>
-              <button onClick={() => p.quitar(i.articuloId)} className="-mr-2 -mt-2 h-11 w-11 text-xl leading-none text-red-500" aria-label="Quitar">✕</button>
-            </div>
-            <div className="mt-1 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <button onClick={() => p.setCantidad(i.articuloId, Math.max(1, i.cantidad - 1))} className="h-11 w-11 rounded-lg bg-gray-100 text-xl font-bold text-gray-700">−</button>
-                <span className="w-12 text-center text-lg font-bold">{i.cantidad}</span>
-                <button onClick={() => p.setCantidad(i.articuloId, i.cantidad + 1)} className="h-11 w-11 rounded-lg bg-gray-100 text-xl font-bold text-gray-700">+</button>
-              </div>
-              <div className="text-right">
-                {i.precio ? (
-                  <>
-                    <p className="text-xs text-gray-400">{formatCurrency(i.precio.precio)} c/u</p>
-                    <p className="font-bold text-gray-900">{formatCurrency(i.precio.precio * i.cantidad)}</p>
-                  </>
-                ) : <p className="text-xs font-bold text-red-600">Sin precio</p>}
-              </div>
-            </div>
-          </div>
-        ))}
+        {/* Juan 09/12/2026: el listado se ve como el pedido (foto, sku, marca), sin categorías */}
+        <div className="space-y-1.5">
+          {p.lineas.map((i) => {
+            const a = p.indice.porId.get(i.articuloId) ?? articuloDeLinea(i)
+            return (
+              <FilaArticulo
+                key={i.articuloId}
+                a={a}
+                precio={p.motor.precio(i.articuloId)}
+                renglon={i.precio ? { cu: i.precio.precio, total: i.precio.precio * i.cantidad } : null}
+                enCarrito={i.cantidad}
+                onAbrir={() => abrir(`articulo:${i.articuloId}`)}
+                onZoom={() => foto.abrir(a.imagen_url)}
+                onAgregar={(u) => p.setCantidad(i.articuloId, u)}
+                onActualizar={(u) => p.setCantidad(i.articuloId, u)}
+                onQuitar={() => p.quitar(i.articuloId)}
+              />
+            )
+          })}
+        </div>
 
         {/* Levantado desde un viaje del calendario (03/11/2026): sale con ese viaje */}
         {p.borrador?.viaje && !p.borrador.pedidoId && (
