@@ -144,6 +144,7 @@ export function ActualizarBancoDialog({
       const d = await res.json()
       if (!res.ok) throw new Error(d.error)
       if (d.conectado === false) toast.info("MercadoPago no conectado")
+      else if (d.mensaje && !d.importados) toast.info(d.mensaje, { duration: 8000 })
       else toast.success(`MercadoPago: ${d.importados ?? 0} nuevos${d.saldo != null ? ` · saldo ${moneda(d.saldo)}` : ""}`)
       onSaved()
     } catch (e: any) {

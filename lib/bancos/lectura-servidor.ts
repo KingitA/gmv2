@@ -10,6 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { ahoraISO, finDiaAR, hoyISO, sumarDiasISO } from "@/lib/formato"
 import { importarExtracto } from "@/lib/finanzas/extractos-import"
 import { fetchMovimientosMP, saldoMP } from "@/lib/finanzas/extracto-fuentes/mp"
+import { bajarReporteMP, leerReporteMP, pedirReporteMP, ultimoReporteMP } from "@/lib/finanzas/extracto-fuentes/mp-reporte"
 import { faltaLaColumna } from "@/lib/utils/migracion-pendiente"
 import { aMovImport, bancoDeCuenta, prepararLote, type BancoLectura, type Lectura, type MovExistente, type ResultadoLote, type SaldoLeido } from "./lectura"
 
@@ -122,8 +123,10 @@ export async function procesarLote(db: SupabaseClient, p: { cuentaId: string; le
 export const mpConectado = () => !!process.env.MP_ACCESS_TOKEN
 
 /**
- * Lee MercadoPago por API (últimos `dias` días) y lo carga como extracto (mismo circuito,
- * idempotente por el id de MP). También guarda el saldo si MP lo informa.
+ * Lee MercadoPago. Camino principal: el reporte de "Dinero disponible" (todo lo que entra y sale,
+ * con saldo; ver extracto-fuentes/mp-reporte.ts). MP lo arma en segundo plano, así que cada vuelta
+ * importa el último listo y pide uno nuevo de los últimos `dias` días. Si la cuenta no deja usar
+ * reportes, queda el camino viejo (solo los cobros que entran, por la API de pagos).
  */
 export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; desde?: string; hasta?: string; usuarioId?: string | null } = {}) {
   if (!mpConectado()) return { conectado: false as const, mensaje: "MercadoPago no conectado" }
@@ -131,6 +134,32 @@ export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; de
   if (!cuenta) return { conectado: true as const, mensaje: "No hay cuenta bancaria MercadoPago activa" }
   const hasta = o.hasta ?? hoyISO()
   const desde = o.desde ?? sumarDiasISO(hasta, -(o.dias ?? 7))
+  const token = process.env.MP_ACCESS_TOKEN!
+
+  let ultimo: Awaited<ReturnType<typeof ultimoReporteMP>> = null
+  try { ultimo = await ultimoReporteMP(token) } catch (e) { console.error("[bancos] MP sin reportes, uso la API de pagos", e) }
+  if (ultimo !== null || (await pedirReporteMP(token, desde)).ok) {
+    let r: ResultadoGuardado | null = null
+    let reporte: string | null = null
+    // Solo reportes recientes (de las últimas 48 h): uno viejo ya se importó.
+    if (ultimo && Date.now() - Date.parse(ultimo.date_created) < 48 * 3600e3) {
+      const lectura = leerReporteMP(await bajarReporteMP(token, ultimo.file_name))
+      reporte = ultimo.file_name
+      if (lectura.filas.length || lectura.saldo_final != null) {
+        r = await procesarLote(db, { cuentaId: cuenta.id, lecturas: [lectura], guardar: true, usuarioId: o.usuarioId ?? null })
+        if (lectura.periodo_desde) await apagarPagosApiMP(db, cuenta.id, lectura.periodo_desde, lectura.periodo_hasta ?? hasta)
+      }
+    }
+    const pedido = ultimo ? await pedirReporteMP(token, desde) : { ok: true }
+    const saldo = r?.lote.saldo?.saldo ?? null
+    return {
+      conectado: true as const, cuenta: cuenta.nombre, desde, hasta, fuente_detalle: "release_report", reporte,
+      traidos: r?.lote.filas.length ?? 0, importados: r?.guardados ?? 0, duplicados: r ? r.lote.filas.length - r.guardados : 0,
+      matching: r?.matching ?? null, saldo, reporte_pedido: pedido.ok,
+      mensaje: reporte ? null : "MercadoPago está armando el reporte (tarda unos 20 minutos). Lo trae la próxima lectura.",
+    }
+  }
+
   const { movimientos, fuente_detalle } = await fetchMovimientosMP(desde, hasta)
   const res = movimientos.length
     ? await importarExtracto(db, { cuenta_bancaria_id: cuenta.id, fuente: "api_mp", movimientos, periodo_desde: desde, periodo_hasta: hasta, importado_por: o.usuarioId ?? null })
@@ -138,4 +167,17 @@ export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; de
   const saldo = await saldoMP().catch(() => null)
   if (saldo != null) await guardarSaldoBanco(db, { cuentaId: cuenta.id, saldo, al: ahoraISO(), fuente: "api_mp", usuarioId: o.usuarioId })
   return { conectado: true as const, cuenta: cuenta.nombre, desde, hasta, fuente_detalle, traidos: movimientos.length, importados: res?.importados ?? 0, duplicados: res?.duplicados ?? 0, matching: res?.matching ?? null, saldo }
+}
+
+/**
+ * Lo que entró por la API de pagos (mp:pay / mp:fee) en el período que ya cubre el reporte queda
+ * repetido: se marca IGNORADO si nadie lo tocó (sin conciliar, sin kardex ni pago).
+ */
+async function apagarPagosApiMP(db: SupabaseClient, cuentaId: string, desde: string, hasta: string) {
+  for (const pref of ["mp:pay:%", "mp:fee:%"]) {
+    const { error } = await db.from("banco_extractos_movimientos").update({ estado_matching: "IGNORADO" })
+      .eq("cuenta_bancaria_id", cuentaId).like("referencia_externa", pref).gte("fecha", desde).lte("fecha", hasta)
+      .in("estado_matching", ["PENDIENTE", "SUGERIDO"]).is("kardex_id", null).is("pago_id", null)
+    if (error) console.error("[bancos] MP: no se pudieron apagar los pagos repetidos", error)
+  }
 }

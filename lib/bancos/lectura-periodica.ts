@@ -3,7 +3,8 @@
  * La dispara la base (pg_cron → bancos_lectura_periodica(), migración 20261127a) llamando a
  * /api/cron/bancos-lectura.
  *
- *  - MercadoPago: si hay MP_ACCESS_TOKEN, últimos 3 días + saldo. Sin token: "no conectado".
+ *  - MercadoPago: si hay MP_ACCESS_TOKEN, importa el último reporte de "Dinero disponible" y pide
+ *    uno nuevo de los últimos 3 días (MP tarda ~20 min en armarlo). Sin token: "no conectado".
  *  - Credicoop: SOLO con el banco real (ambiente producción). En homologación / simulador no se
  *    lee nada: los movimientos de prueba no son de la cuenta y no deben entrar a la conciliación.
  *    Horario bancario (lunes a viernes de 8 a 20): el banco limita los pedidos por minuto.
