@@ -206,7 +206,7 @@ export function CerrarDia({
               <div className="text-sm">
                 <div className="rounded-lg border border-slate-200">
                   <div className="flex justify-between px-3 py-1.5"><span className="text-slate-500">Saldo de la caja en el sistema</span><b style={NUM}>{teorico != null ? moneda(teorico) : "…"}</b></div>
-                  {cobrosElegidos.map((f) => (
+                  {cobrosElegidos.filter((f) => efectivoDe(f) > 0).map((f) => (
                     <div key={f.id} className="flex justify-between px-3 py-1 text-[13px]"><span className="truncate text-slate-600">+ {f.quien} (sin confirmar)</span><span className="text-green-700" style={NUM}>+{moneda(efectivoDe(f))}</span></div>
                   ))}
                   <div className="flex justify-between border-t border-slate-200 px-3 py-1.5"><b>Tendría que haber</b><b style={NUM}>{esperado != null ? moneda(esperado) : "…"}</b></div>

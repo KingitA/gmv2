@@ -12,7 +12,7 @@
 // circuito (pagos_clientes pendiente → confirmado). Antes del corte todo cuenta como confirmado:
 // el control nuevo arranca el día que se puso en marcha, sin arrastrar el historial.
 
-export const CORTE_CAJA = "2026-12-10"
+export const CORTE_CAJA = "2026-12-09"
 
 export type EstadoCaja = "ok" | "pend" | "firma" | "sin" | "imputar" | "plata"
 export type ViaConfirmacion = "arqueo" | "rendicion" | "banco" | "manual" | "devolucion"

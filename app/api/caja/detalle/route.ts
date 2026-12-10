@@ -32,12 +32,13 @@ export async function GET(req: NextRequest) {
     }
 
     if (pagoId) {
-      const [{ data: pago }, { data: imps }, { data: vinc }, { data: ped }] = await Promise.all([
-        db.from("pagos_clientes").select("id, monto, estado, created_at, creado_por, cobrador_tipo, fecha_confirmacion, verificado_por, verificado_at, numero_recibo, observaciones").eq("id", pagoId).maybeSingle(),
+      const [{ data: pago, error: ePago }, { data: imps }, { data: vinc }, { data: ped }] = await Promise.all([
+        db.from("pagos_clientes").select("*").eq("id", pagoId).maybeSingle(),
         db.from("imputaciones").select("monto_imputado, estado, created_at, comprobante:comprobantes_venta!imputaciones_comprobante_id_fkey(tipo_comprobante, numero_comprobante)").eq("pago_id", pagoId).neq("estado", "anulado"),
         db.from("banco_transferencias_vinculos").select("created_at, origen").eq("pago_id", pagoId).limit(1),
         db.from("pedidos").select("numero_pedido").eq("anticipo_pago_id", pagoId).limit(1),
       ])
+      if (ePago) throw ePago
       if (!pago) return NextResponse.json({ error: "No se encontró el cobro." }, { status: 404 })
       const n = await nombres([pago.creado_por, pago.verificado_por])
       for (const i of (imps ?? []) as any[]) {
