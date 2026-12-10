@@ -64,13 +64,13 @@ describe("Credicoop: siempre con firma", () => {
 })
 
 describe("Credicoop: autenticación", () => {
-  it("el JWT lleva lo que pide el banco y vale 60 segundos", () => {
+  it("el JWT lleva lo que pide el banco, con 30 s de margen de reloj", () => {
     const jwt = armarJwt(CONFIG, { ahora: () => 1_700_000_000_000, uuid: () => "un-uuid", firmar: () => "firma" })
     const [cab, cuerpo, firma] = jwt.split(".")
     expect(JSON.parse(Buffer.from(cab, "base64url").toString())).toEqual({ alg: "RS256", typ: "JWT" })
     expect(JSON.parse(Buffer.from(cuerpo, "base64url").toString())).toEqual({
       iss: "megasur", sub: "megasur", aud: "https://homoapibccl.bancocredicoop.coop/auth/realms/homologacion",
-      iat: 1_700_000_000, exp: 1_700_000_060, jti: "un-uuid",
+      iat: 1_699_999_970, exp: 1_700_000_060, jti: "un-uuid",
     })
     expect(firma).toBe("firma")
   })

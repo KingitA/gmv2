@@ -58,11 +58,12 @@ function firmarRS256(datos: string, clavePrivada: string): string {
 
 /** JWT que identifica a la empresa ante el banco. Vale 60 segundos y sirve para UN pedido de token. */
 export function armarJwt(config: Pick<ConfigCredicoop, "baseUrl" | "realm" | "clientId" | "clavePrivada">, deps: Pick<Dependencias, "ahora" | "uuid" | "firmar"> = {}): string {
-  const iat = Math.floor((deps.ahora?.() ?? Date.now()) / 1000)
+  // 30 s hacia atrás: si nuestro reloj va adelantado, el banco rechaza con "Token was issued in the future"
+  const iat = Math.floor((deps.ahora?.() ?? Date.now()) / 1000) - 30
   const cabecera = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))
   const cuerpo = b64url(JSON.stringify({
     iss: config.clientId, sub: config.clientId, aud: RUTAS.audiencia(config.baseUrl, config.realm),
-    iat, exp: iat + 60, jti: (deps.uuid ?? randomUUID)(),
+    iat, exp: iat + 90, jti: (deps.uuid ?? randomUUID)(),
   }))
   const firma = (deps.firmar ?? firmarRS256)(`${cabecera}.${cuerpo}`, config.clavePrivada)
   return `${cabecera}.${cuerpo}.${firma}`
