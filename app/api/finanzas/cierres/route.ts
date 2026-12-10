@@ -117,7 +117,25 @@ export async function POST(request: Request) {
         p_notas: notas ?? null,
       })
       if (error) throw error
-      return NextResponse.json(data)
+      // Caja del día (10/12): el arqueo también confirma las líneas del libro de esa caja hasta el
+      // día del cierre (gastos en efectivo, movimientos con la caja grande). Una sola vez.
+      let lineas_confirmadas = 0
+      const caja = typeof body.verificar_caja_id === "string" && /^[0-9a-f-]{36}$/i.test(body.verificar_caja_id) ? body.verificar_caja_id : null
+      if (caja && /^\d{4}-\d{2}-\d{2}$/.test(String(body.fecha ?? ""))) {
+        const { CORTE_CAJA } = await import("@/lib/caja/confirmacion")
+        const { endOfDayArgentina } = await import("@/lib/utils")
+        const { data: ver } = await supabase
+          .from("kardex_contable")
+          .update({ verificado: true, verificado_por: auth.user?.id ?? null, verificado_at: new Date().toISOString() })
+          .eq("verificado", false)
+          .in("tipo_movimiento", ["TRANSFERENCIA_INTERNA", "EGRESO_GENERAL", "PAGO_PROVEEDOR"])
+          .gte("fecha", `${CORTE_CAJA}T03:00:00Z`)
+          .lte("fecha", endOfDayArgentina(body.fecha))
+          .or(`and(origen_tipo.eq.CAJA,origen_id.eq.${caja}),and(destino_tipo.eq.CAJA,destino_id.eq.${caja})`)
+          .select("id")
+        lineas_confirmadas = ver?.length ?? 0
+      }
+      return NextResponse.json({ ...((data as object) ?? {}), lineas_confirmadas })
     }
 
     return NextResponse.json({ error: "action inválida (abrir | confirmar)" }, { status: 400 })

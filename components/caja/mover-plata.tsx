@@ -23,13 +23,20 @@ const inputCls =
 export function MoverPlata({
   cuentas,
   onMovido,
+  siempreAbierto = false,
+  modoInicial = "transferencia",
+  onCerrar,
 }: {
   cuentas: CuentaFondos[]
   onMovido: () => void
+  /** Dentro de un modal (Caja del día): arranca abierto y la X llama a onCerrar */
+  siempreAbierto?: boolean
+  modoInicial?: "transferencia" | "egreso" | "billetera"
+  onCerrar?: () => void
 }) {
   const { toast } = useToast()
-  const [abierto, setAbierto] = useState(false)
-  const [modo, setModo] = useState<"transferencia" | "egreso" | "billetera">("transferencia")
+  const [abierto, setAbierto] = useState(siempreAbierto)
+  const [modo, setModo] = useState<"transferencia" | "egreso" | "billetera">(modoInicial)
   const [origen, setOrigen] = useState("")
   const [destino, setDestino] = useState("")
   const [categoria, setCategoria] = useState("OPERATIVO")
@@ -268,7 +275,7 @@ export function MoverPlata({
           Mover
         </button>
         <button
-          onClick={() => setAbierto(false)}
+          onClick={() => (onCerrar ? onCerrar() : setAbierto(false))}
           className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
           title="Cerrar"
         >

@@ -114,6 +114,25 @@ async function propuestas(db: SupabaseClient, ajustes: AjustesCargos, hoy: strin
   return proponerCargos(lista, { desde, tomados })
 }
 
+/**
+ * Para la Caja del día: los cargos del banco todavía sin registrar (impuestos, comisiones, débitos
+ * automáticos…) y los movimientos que ya reservó la tanda de cheques (no son "nadie lo cargó").
+ * Nunca lanza.
+ */
+export async function cargosParaCaja(db: SupabaseClient): Promise<{ cargos: PropuestaCargo[]; reservados: Set<string> }> {
+  try {
+    const ajustes = await leerAjustesCargos(db)
+    const avs = await avisosCheques(db)
+    const reservados = new Set<string>()
+    for (const a of avs) { reservados.add(a.movimiento_id); if (a.comision_movimiento_id) reservados.add(a.comision_movimiento_id) }
+    if (!ajustes) return { cargos: [], reservados }
+    return { cargos: await propuestas(db, ajustes, hoyISO(), undefined, avs), reservados }
+  } catch (e) {
+    console.warn("[bancos/control] cargos para caja:", e)
+    return { cargos: [], reservados: new Set() }
+  }
+}
+
 // ─── Registrar ────────────────────────────────────────────────────────────────
 
 export interface ResultadoCargos {

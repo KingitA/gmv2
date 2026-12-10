@@ -69,17 +69,10 @@ export const SECCIONES: Seccion[] = [
     prefijos: ["/finanzas", "/caja"],
     roles: ["admin"],
     accesos: [
-      { label: "Panel", href: "/finanzas", roles: ["admin"] },
+      // Rediseño 10/12/2026: todo lo del día está en Caja del día (lista única con pendientes, arqueo y bancos)
       { label: "Caja del día", href: "/caja", roles: ["admin"] },
-      // Bandeja de lo que espera control: dentro de Caja, solo quien confirma (dueño 21/10)
-      { label: "Pendientes de revisar", href: "/caja/pendientes", roles: ["admin"] },
-      { label: "Pagos de la semana", href: "/finanzas/pagos-semana", roles: ["admin"] },
+      { label: "Panel", href: "/finanzas", roles: ["admin"] },
       { label: "Cheques", href: "/finanzas/cheques", roles: ["admin"] },
-      { label: "Bancos (Credicoop)", href: "/finanzas/bancos", roles: ["admin"] },
-      { label: "Conciliación", href: "/finanzas/conciliacion", roles: ["admin"] },
-      { label: "Cierre de caja", href: "/finanzas/cierres", roles: ["admin"] },
-      { label: "Cuentas", href: "/finanzas/cajas", roles: ["admin"] },
-      { label: "Control de cuentas corrientes", href: "/finanzas/reconciliacion", roles: ["admin"] },
       { label: "Tablero de tesorería", href: "/finanzas/tablero", roles: ["admin"] },
       { label: "Inversiones", href: "/finanzas/inversiones", roles: ["admin"] },
     ],

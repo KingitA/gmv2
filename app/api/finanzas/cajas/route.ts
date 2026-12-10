@@ -36,6 +36,12 @@ export async function GET() {
     for (const b of (bancoSaldosRes.error ? [] : bancoSaldosRes.data) || []) {
       bancoSaldo.set((b as any).cuenta_bancaria_id, { saldo: Number((b as any).saldo), al: (b as any).al, fuente: (b as any).fuente })
     }
+    // Última vez que entró una lectura del banco (captura / extracto / API) — Caja del día: "Actualizar bancos"
+    const ultimaLectura = new Map<string, string>()
+    {
+      const { data: ext } = await supabase.from("banco_extractos").select("cuenta_bancaria_id, created_at").order("created_at", { ascending: false }).limit(1000)
+      for (const e of (ext as any[]) || []) if (!ultimaLectura.has(e.cuenta_bancaria_id)) ultimaLectura.set(e.cuenta_bancaria_id, e.created_at)
+    }
     const credicoop = estadoConexion()
     const lecturaDe = (b: { banco?: string | null; nombre?: string | null; api_banco?: string | null }) => {
       const banco = bancoDeCuenta(b)
@@ -79,6 +85,7 @@ export async function GET() {
         api_banco: (b as any).api_banco ?? null,
         banco_saldo: bancoSaldo.get(b.id) ?? null,
         lectura: lecturaDe(b as any),
+        ultima_lectura: ultimaLectura.get(b.id) ?? null,
         saldos: saldoDe("BANCO", b.id),
         updated_at: updatedDe("BANCO", b.id),
       })),

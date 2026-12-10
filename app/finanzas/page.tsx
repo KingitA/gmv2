@@ -272,7 +272,7 @@ export default function FinanzasPage() {
           {efectivo.map(c => <FilaCuenta key={claveCuenta(c)} c={c} />)}
         </Saldo>
         <Saldo titulo="Bancos" valor={suma(bancos)}
-          extraTitulo={<Link href="/finanzas/conciliacion" className="text-xs font-semibold text-azul-600 hover:underline">Actualizar</Link>}>
+          extraTitulo={<Link href="/caja" className="text-xs font-semibold text-azul-600 hover:underline">Actualizar</Link>}>
           {bancos.map(c => <FilaBanco key={claveCuenta(c)} c={c} />)}
         </Saldo>
         <Saldo titulo="Cheques en cartera" valor={tramos.total}

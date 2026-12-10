@@ -138,6 +138,14 @@ export async function importarExtracto(
         .catch((e) => { console.warn("[extractos] cheques contra el banco:", e); return null })
     : null
 
+  // ── Caja del día (10/12): débitos/créditos del banco que coinciden con UNA línea cargada y sin
+  //    confirmar (pago a proveedor, egreso, movimiento entre cuentas) la confirman. Antes de los
+  //    cargos, para que un débito ya cargado no se registre además como gasto. Nunca lanza.
+  const caja = nuevos
+    ? await Promise.all([import("@/lib/caja/banco-auto"), import("@/lib/supabase/admin")])
+        .then(([m, a]) => m.confirmarConBancoAuto(a.createAdminClient(), params.importado_por ?? null)).catch(() => null)
+    : null
+
   // ── Bancos tanda 5 (control diario): impuestos, comisiones, débitos automáticos y rendimientos
   //    al libro de fondos (lib/bancos/control). En modo propuesta (por defecto) solo cuenta lo que
   //    registraría; va DESPUÉS de cheques para no quitarle a la tanda 4 sus comisiones. Nunca lanza.
@@ -159,5 +167,6 @@ export async function importarExtracto(
     transferencias,
     cheques,
     cargos,
+    caja,
   }
 }

@@ -36,6 +36,7 @@ export async function POST(request: NextRequest) {
     }
 
     const confirmados: string[] = []
+    const pagoIdsConfirmados: string[] = []
     const errores: string[] = []
     const bonifErrores: string[] = []
     for (const pagoId of ids) {
@@ -50,6 +51,7 @@ export async function POST(request: NextRequest) {
         })
         if (post.bonificacion_error) bonifErrores.push(`${pagoId}: ${post.bonificacion_error}`)
         confirmados.push(r.numero_recibo || pagoId)
+        pagoIdsConfirmados.push(pagoId)
       } catch (e: any) {
         errores.push(`${pagoId}: ${e.message}`)
       }
@@ -58,6 +60,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       confirmados,
+      pago_ids_confirmados: pagoIdsConfirmados,
       errores,
       ...(bonifErrores.length ? { bonificacion_errores: bonifErrores } : {}),
     })

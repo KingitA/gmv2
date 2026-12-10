@@ -286,7 +286,7 @@ export async function vincularExistente(db: SupabaseClient, a: { movimientoId: s
   const mov = await leerMovimiento(db, a.movimientoId)
   const { data: p } = await db.from("pagos_clientes").select("cliente_id").eq("id", a.pagoId).maybeSingle()
   if (!p) throw new ErrorTransferencia("Cobro no encontrado.", 404)
-  return confirmarConBanco(db, { mov, pagoId: a.pagoId, detalleId: a.detalleId, clienteId: p.cliente_id, usuarioId: a.usuarioId, origen: "existente" })
+  return { ...(await confirmarConBanco(db, { mov, pagoId: a.pagoId, detalleId: a.detalleId, clienteId: p.cliente_id, usuarioId: a.usuarioId, origen: "existente" })), pago_id: a.pagoId, cliente_id: p.cliente_id as string }
 }
 
 /** "Vincular" eligiendo el cliente: se crea el cobro con el crédito del banco como transferencia y se confirma. */
@@ -307,7 +307,7 @@ export async function vincularNuevo(db: SupabaseClient, a: { movimientoId: strin
   })
   const { data: det } = await db.from("pagos_detalle").select("id").eq("pago_id", pago_id).limit(1).maybeSingle()
   if (!det) throw new Error("No se encontró la transferencia del cobro recién creado.")
-  return confirmarConBanco(db, { mov, pagoId: pago_id, detalleId: det.id, clienteId: a.clienteId, usuarioId: a.usuarioId, origen: "nuevo" })
+  return { ...(await confirmarConBanco(db, { mov, pagoId: pago_id, detalleId: det.id, clienteId: a.clienteId, usuarioId: a.usuarioId, origen: "nuevo" })), pago_id, cliente_id: a.clienteId }
 }
 
 // ─── Lo que muestra /caja ───────────────────────────────────────────────────────────────
