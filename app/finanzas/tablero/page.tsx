@@ -29,7 +29,7 @@ export default function TableroTesoreriaPage() {
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   // Fecha de análisis de la proyección (por defecto 12 semanas)
-  const [hasta, setHasta] = useState(() => sumarDiasISO(hoyISO(), 84))
+  const [hasta, setHasta] = useState(() => sumarDiasISO(hoyISO(), 77))
 
   const load = useCallback(async () => {
     setLoading(true)
