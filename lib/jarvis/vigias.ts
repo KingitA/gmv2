@@ -26,6 +26,7 @@ import { armarMes, diaLaboral, viajesAfuera } from "./vigias-calendario"
 import { fetchAllRows } from "@/lib/supabase/fetch-all"
 import { VIGIAS_COMPRAS } from "./vigias-compras"
 import { VIGIAS_BANCOS } from "./vigias-bancos"
+import { VIGIAS_CC } from "./vigias-cc"
 
 const EMPEORA_PARA_REABRIR = 1.25 // un aviso descartado vuelve si empeora 25 %
 const DIAS_REVISION_TRABADA = 1
@@ -289,6 +290,8 @@ export const VIGIAS: Record<string, Vigia> = {
   ...VIGIAS_COMPRAS,
   // Bancos (lib/jarvis/vigias-bancos.ts, tanda 5): resumen de la mañana del control diario
   ...VIGIAS_BANCOS,
+  // Cuentas corrientes (lib/jarvis/vigias-cc.ts): libro mayor vs documentos; reemplaza la pantalla de control
+  ...VIGIAS_CC,
 }
 
 /** Corre todos los vigías. Si uno falla, los demás siguen (y se informa cuál falló). */

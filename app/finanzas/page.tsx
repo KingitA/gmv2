@@ -12,6 +12,7 @@ import Link from "next/link"
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, Legend, CartesianGrid } from "recharts"
 import { LineChart as IconoGrafico, Pencil, Plus, ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { toast } from "sonner"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { CalendarioPagos } from "@/components/finanzas/calendario-pagos"
 import { AjustarSaldoDialog, type CuentaAjustable } from "@/components/finanzas/ajustar-saldo-dialog"
@@ -88,6 +89,23 @@ export default function FinanzasPage() {
   const [ajustesSaldo, setAjustesSaldo] = useState<number | null>(null)
   const [ajustesOpen, setAjustesOpen] = useState(false)
   const [calKey, setCalKey] = useState(0)
+  const [trayendoVeps, setTrayendoVeps] = useState(false)
+  const traerVeps = async () => {
+    setTrayendoVeps(true)
+    try {
+      let originante: string | null = null
+      try { originante = localStorage.getItem("bancos.vep.originante") } catch {}
+      const r = await fetch("/api/bancos/credicoop/veps/vencimientos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accion: "traer", originante }) })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(d.error || "No se pudieron traer los VEP")
+      toast.success(d.total ? `${d.total} VEP pendientes en el banco: ${d.nuevos} nuevos en el calendario${d.actualizados ? `, ${d.actualizados} con importe actualizado` : ""}.` : "No hay VEP pendientes de pago en Credicoop.")
+      setCalKey((k) => k + 1)
+    } catch (e: any) {
+      toast.error(e?.message || "No se pudieron traer los VEP", { duration: 12000 })
+    } finally {
+      setTrayendoVeps(false)
+    }
+  }
 
   const load = async () => {
     const [cajasRes, chequesRes, depRes, vencsRes, emitidosRes, evoRes, proyRes, extraRes] = await Promise.all([
@@ -247,10 +265,10 @@ export default function FinanzasPage() {
       {/* ── Encabezado ── */}
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-2 text-2xl font-bold tracking-tight text-azul-900">Finanzas</h1>
-        <Link href="/finanzas/pagos-semana" className="inline-flex items-center gap-1.5 rounded-full border border-neutro-300 bg-white px-3 py-1 text-[13px] font-semibold text-azul-800 hover:bg-neutro-50">
-          Pagos de la semana y proyección de caja
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+        {/* VEP de ARCA → vencimientos del calendario (se pagan eligiéndolos: "Pagar con Credicoop") */}
+        <button onClick={traerVeps} disabled={trayendoVeps} className="inline-flex items-center gap-1.5 rounded-full border border-neutro-300 bg-white px-3 py-1 text-[13px] font-semibold text-azul-800 hover:bg-neutro-50 disabled:opacity-50">
+          {trayendoVeps ? "Trayendo VEP…" : "Traer VEP de ARCA"}
+        </button>
         {extra.cobros_por_verificar.cantidad > 0 && (
           <Link href="/caja" className="inline-flex items-center gap-1.5 rounded-full border border-ambar-200 bg-ambar-50 px-3 py-1 text-[13px] font-semibold text-ambar-800 hover:bg-ambar-100">
             {extra.cobros_por_verificar.cantidad} cobro{extra.cobros_por_verificar.cantidad === 1 ? "" : "s"} por verificar en Caja · {moneda(extra.cobros_por_verificar.monto, 0)}

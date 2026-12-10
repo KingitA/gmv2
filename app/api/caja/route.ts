@@ -37,7 +37,7 @@ interface BancoMov {
 
 interface FilaCaja {
   id: string
-  fuente: "kardex" | "pago" | "rendicion" | "banco" | "cargo"
+  fuente: "kardex" | "pago" | "rendicion" | "banco" | "cargo" | "vep"
   categoria: "cobro" | "transferencia" | "echeq" | "proveedor" | "rendicion" | "interno" | "gasto"
   hora: string | null // ISO — la pantalla la muestra en hora argentina
   fecha: string // día (AAAA-MM-DD, hora argentina)
@@ -720,6 +720,26 @@ export async function GET(request: NextRequest) {
             nombre: m.contraparte_nombre ?? null, cuit: m.contraparte_cuit ?? null, concepto: m.concepto_banco || m.descripcion || null,
             tipo: "otro", propuesta: null, sugerencias: [], informadas: [],
           },
+        })
+      }
+      // VEP de ARCA mandados a pagar desde el Panel: "Pendiente de firma" hasta que se firman; firmados,
+      // esperan el débito del banco (que salda el vencimiento solo: lib/caja/saldar-auto)
+      const { data: veps } = await admin.from("bancos_operaciones")
+        .select("id, numero_vep, monto, estado, cuenta_bancaria_id, created_at, creado_por")
+        .eq("tipo", "vep").in("estado", ["preparada", "enviada_a_firma", "en_proceso", "error", "firmada"])
+        .gte("created_at", `${CORTE_CAJA}T03:00:00Z`).limit(200)
+      for (const o of (veps ?? []) as any[]) {
+        const nb = nombreBanco(o.cuenta_bancaria_id)
+        const f = String(o.created_at).slice(0, 10)
+        const firma = FIRMA_PENDIENTE.has(o.estado)
+        filasBanco.push({
+          id: `v-${o.id}`, fuente: "vep", categoria: "proveedor", hora: o.created_at, fecha: f,
+          quien: `VEP ${o.numero_vep ?? ""} (ARCA)`.replace("  ", " "), sub: "Pago de VEP", medio: "",
+          entrada: null, salida: num(o.monto), neutro: null, estado: { tipo: "info", texto: firma ? "Pendiente de firma" : "Firmado" },
+          est: firma ? "firma" : "pend", via: "banco",
+          como: firma ? "falta firmarlo con el token en Credicoop; después, cuando lo debita el banco" : "cuando el banco lo debita (se salda solo el vencimiento)",
+          cuenta_txt: `de ${nb}`, forma: "VEP", cargo: (o.creado_por && persona.get(o.creado_por)) || null, desde_donde: "Panel de Finanzas",
+          num: o.numero_vep ?? null, cuentas: [nb],
         })
       }
     } catch (e) {

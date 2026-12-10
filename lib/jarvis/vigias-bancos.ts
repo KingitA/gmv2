@@ -51,7 +51,7 @@ const resumenBancos: Vigia = async (db) => {
     titulo,
     detalle: partes.map((x) => x[0].toUpperCase() + x.slice(1)).join(". ") + ".",
     acciones: [
-      { texto: "Abrir control", pregunta: "¿Cómo están los bancos hoy?", href: "/finanzas/control-bancos" },
+      { texto: "Abrir caja", pregunta: "¿Cómo están los bancos hoy?", href: "/caja?ver=pendientes" },
       { texto: "¿Cuadran?", pregunta: "¿Cuadra el banco con el sistema en cada cuenta?" },
     ],
     severidad: Math.max(severidad, 1),

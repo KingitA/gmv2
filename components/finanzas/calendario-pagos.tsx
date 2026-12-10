@@ -364,6 +364,29 @@ export function CalendarioPagos({
         return `/ordenes-pago/nueva?proveedor_id=${prov}&vencimiento_ids=${lista.map((v) => v.id).join(",")}`
     }
 
+    /** Lo elegido agrupado por proveedor (solo grupos que se pueden pagar juntos con una orden de pago). */
+    const porProveedor = (lista: Vencimiento[]): [string, Vencimiento[]][] => {
+        const m = new Map<string, Vencimiento[]>()
+        for (const v of lista) if (v.proveedor_id) m.set(v.proveedor_id, [...(m.get(v.proveedor_id) ?? []), v])
+        return [...m.entries()].filter(([, xs]) => urlPagar(xs) !== null)
+    }
+
+    async function pagarVep(v: Vencimiento) {
+        if (!confirm(`¿Mandar a Credicoop el pago de ${v.concepto} por ${formatCurrency(Number(v.monto))}?\n\nQueda esperando la firma con el token. Cuando el banco lo debita, el vencimiento se marca pagado solo.`)) return
+        setSaving(true)
+        try {
+            const r = await fetch("/api/bancos/credicoop/veps/vencimientos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accion: "pagar", vencimiento_id: v.id }) })
+            const d = await r.json().catch(() => ({}))
+            if (!r.ok) throw new Error(d.error || "No se pudo mandar el VEP")
+            toast.success("El pago del VEP quedó en Credicoop esperando la firma con el token.", { duration: 10000 })
+            setSeleccion(new Set())
+        } catch (e: any) {
+            toast.error(e?.message || "No se pudo mandar el VEP", { duration: 15000 })
+        } finally {
+            setSaving(false)
+        }
+    }
+
     async function confirmarPagados(ids: string[], vencCheque?: Vencimiento) {
         setSaving(true)
         try {
@@ -1033,6 +1056,21 @@ export function CalendarioPagos({
                         </div>
                         {/* E-63: pagar de verdad (orden de pago con todo preseleccionado). Solo admin y si lo
                             elegido es de UN mismo proveedor y no es un estimado de orden de compra. */}
+                        {/* VEP de ARCA: se manda a firmar en Credicoop; lo salda el débito del banco */}
+                        {soyAdmin && seleccionados.length === 1 && seleccionados[0].referencia_tipo === "vep" && seleccionados[0].estado === "pendiente" && (
+                            <Button size="sm" className="mt-2 w-full gap-1 text-xs" disabled={saving}
+                                title="Manda el pago del VEP a Credicoop para firmar con el token. En la Caja del día queda Pendiente de firma."
+                                onClick={() => pagarVep(seleccionados[0])}>
+                                Pagar con Credicoop
+                            </Button>
+                        )}
+                        {/* Varios proveedores elegidos: una orden de pago por proveedor */}
+                        {soyAdmin && !urlPagar(seleccionados) && porProveedor(seleccionados).map(([prov, lista]) => (
+                            <Button key={prov} size="sm" variant="outline" className="mt-1 w-full gap-1 truncate text-xs" disabled={saving}
+                                onClick={() => { window.location.href = urlPagar(lista)! }}>
+                                Pagar a {lista[0].proveedores?.nombre ?? "proveedor"} ({lista.length})
+                            </Button>
+                        ))}
                         {soyAdmin && urlPagar(seleccionados) && (
                             <Button size="sm" className="mt-2 w-full gap-1 text-xs" disabled={saving}
                                 title="Abre la orden de pago con esto ya tildado: registra caja o banco, cuenta corriente y retención"

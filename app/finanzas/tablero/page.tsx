@@ -11,7 +11,8 @@ import { formatDateAR } from "@/lib/utils"
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend,
 } from "recharts"
-import { moneda, numero } from "@/lib/formato"
+import { moneda, numero, hoyISO, sumarDiasISO } from "@/lib/formato"
+import { FechaInput } from "@/components/finanzas/fecha-input"
 
 const fmt = (n: number) => moneda(n)
 const fmtC = (n: number) => moneda(n)
@@ -27,11 +28,13 @@ export default function TableroTesoreriaPage() {
   const { toast } = useToast()
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  // Fecha de análisis de la proyección (por defecto 12 semanas)
+  const [hasta, setHasta] = useState(() => sumarDiasISO(hoyISO(), 84))
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetch("/api/finanzas/tablero")
+      const res = await fetch(`/api/finanzas/tablero?hasta=${hasta}`)
       const d = await res.json()
       if (!res.ok) throw new Error(d.error)
       setData(d)
@@ -40,7 +43,7 @@ export default function TableroTesoreriaPage() {
     } finally {
       setLoading(false)
     }
-  }, [toast])
+  }, [toast, hasta])
 
   useEffect(() => { load() }, [load])
 
@@ -235,9 +238,13 @@ export default function TableroTesoreriaPage() {
               {/* ── Proyección ── */}
               <Card>
                 <CardContent className="pt-5">
-                  <p className="text-sm font-semibold mb-3 flex items-center gap-2">
-                    <TrendingUp className="h-4 w-4 text-muted-foreground" /> Próximas 12 semanas
-                  </p>
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <p className="flex items-center gap-2 text-sm font-semibold">
+                      <TrendingUp className="h-4 w-4 text-muted-foreground" /> Proyección por semana hasta
+                    </p>
+                    <FechaInput value={hasta} onChange={(iso) => iso && setHasta(iso)} containerClassName="w-[130px]" />
+                    {proyeccion.length > 0 && <span className="text-xs text-muted-foreground">{proyeccion.length} semana{proyeccion.length === 1 ? "" : "s"}</span>}
+                  </div>
                   <div className="h-56">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={proyeccion} margin={{ top: 4, right: 8, left: 8, bottom: 0 }}>

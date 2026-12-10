@@ -18,7 +18,7 @@ export interface BancoMov {
 
 export interface FilaCaja {
   id: string
-  fuente: "kardex" | "pago" | "rendicion" | "banco" | "cargo" | "devolucion"
+  fuente: "kardex" | "pago" | "rendicion" | "banco" | "cargo" | "devolucion" | "vep"
   categoria: "cobro" | "transferencia" | "echeq" | "proveedor" | "rendicion" | "interno" | "gasto" | "devolucion"
   hora: string | null
   fecha: string

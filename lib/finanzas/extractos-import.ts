@@ -145,6 +145,12 @@ export async function importarExtracto(
     ? await Promise.all([import("@/lib/caja/banco-auto"), import("@/lib/supabase/admin")])
         .then(([m, a]) => m.confirmarConBancoAuto(a.createAdminClient(), params.importado_por ?? null)).catch(() => null)
     : null
+  // Saldar cuota automático: un débito del mismo monto que UN vencimiento pendiente sin proveedor
+  // (débito automático, servicio, VEP) lo salda. Antes de los cargos por lo mismo. Nunca lanza.
+  const cuotas = nuevos
+    ? await Promise.all([import("@/lib/caja/saldar-auto"), import("@/lib/supabase/admin")])
+        .then(([m, a]) => m.saldarCuotasAuto(a.createAdminClient(), params.importado_por ?? null)).catch(() => null)
+    : null
 
   // ── Bancos tanda 5 (control diario): impuestos, comisiones, débitos automáticos y rendimientos
   //    al libro de fondos (lib/bancos/control). En modo propuesta (por defecto) solo cuenta lo que
@@ -168,5 +174,6 @@ export async function importarExtracto(
     cheques,
     cargos,
     caja,
+    cuotas,
   }
 }

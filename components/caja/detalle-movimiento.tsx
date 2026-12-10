@@ -30,6 +30,7 @@ export function DetalleMovimiento({ fila, onCerrar, onAccion }: { fila: FilaCaja
   else if (fila.est === "imputar") botones.push({ a: "imputar", texto: "Imputar", pri: true })
   else if (fila.est === "plata") botones.push({ a: "controlar", texto: "Controlar rendición", pri: true })
   else if (fila.fuente === "devolucion") botones.push({ a: "ver_devolucion", texto: "Ver devolución", pri: true })
+  else if (fila.fuente === "vep") { /* se firma en Credicoop; lo salda el débito del banco */ }
   else if (fila.est === "pend" || fila.est === "firma") {
     if (fila.fuente === "pago" && !fila.confirmable) { /* viaja con su rendición */ }
     else botones.push({ a: "confirmar", texto: fila.fuente === "cargo" ? "Registrar en el libro" : "Confirmar a mano", pri: true })

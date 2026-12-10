@@ -60,6 +60,7 @@ function botonDe(f: FilaCaja): { texto: string; accion: AccionCaja } | null {
   if (f.est === "imputar") return { texto: "Imputar", accion: "imputar" }
   if (f.est === "plata") return { texto: "Controlar", accion: "controlar" }
   if (f.fuente === "devolucion") return { texto: "Ver", accion: "ver_devolucion" }
+  if (f.fuente === "vep") return null // se firma en Credicoop y lo salda el débito del banco
   if (f.est === "pend" || f.est === "firma") {
     if (f.fuente === "pago" && !f.confirmable) return null
     if (f.fuente === "cargo") return { texto: "Registrar", accion: "confirmar" }
