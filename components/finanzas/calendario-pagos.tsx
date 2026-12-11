@@ -953,13 +953,13 @@ export function CalendarioPagos({
                 </div>
 
                 {/* Cinta de pagos (o atrasados, en FINANZAS) */}
-                <div className="lg:sticky lg:top-20 space-y-3">
+                <div className="flex flex-col gap-3 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto">
                     {lateral === "atrasados" && (() => {
                         const hoy = hoyISO()
                         const atrasados = visibles.filter((v) => v.fecha_vencimiento < hoy && !esEstimadoOC(v)).sort((a, b) => a.fecha_vencimiento.localeCompare(b.fecha_vencimiento))
                         const total = atrasados.reduce((a, v) => a + Number(v.monto), 0)
                         return (
-                            <div className="rounded-2xl border border-neutro-200 bg-white shadow-sm">
+                            <div className="order-2 rounded-2xl border border-neutro-200 bg-white shadow-sm">
                                 <div className="flex items-baseline justify-between gap-2 border-b border-neutro-100 px-4 py-3">
                                     <h3 className="text-[15px] font-bold text-azul-900">Atrasados</h3>
                                     {atrasados.length > 0 && <span className="text-xs font-semibold text-error-600">{atrasados.length} · {formatCurrency(total)}</span>}
@@ -967,7 +967,7 @@ export function CalendarioPagos({
                                 {atrasados.length === 0 ? (
                                     <p className="px-4 py-6 text-center text-sm text-neutro-500">No hay pagos atrasados.</p>
                                 ) : (
-                                    <ul className="max-h-[52vh] divide-y divide-neutro-100 overflow-auto">
+                                    <ul className={`${seleccionados.length > 0 ? "max-h-[22vh]" : "max-h-[52vh]"} divide-y divide-neutro-100 overflow-auto`}>
                                         {atrasados.map((v) => (
                                             <li key={v.id}>
                                                 <button type="button" onClick={() => abrirEdicion(v)} title="Editar, generar orden de pago o marcar pagado"
@@ -986,7 +986,7 @@ export function CalendarioPagos({
                         )
                     })()}
                     {(lateral === "cinta" || seleccionados.length > 0) && (
-                    <div className="rounded-xl border bg-amber-50/60 p-4 shadow-sm">
+                    <div className="order-1 rounded-xl border bg-amber-50/60 p-4 shadow-sm">
                         <h3 className="text-center text-[11px] font-bold uppercase tracking-[0.14em] text-amber-800/70">
                             Cinta de pagos
                         </h3>
