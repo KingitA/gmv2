@@ -166,7 +166,7 @@ export interface ViajeDetalle {
   /** Lo que devolvieron los clientes en el viaje. Ausente = réplica vieja */
   devoluciones?: Array<{ id: string; cliente_id: string; numero_devolucion: string; estado: string; monto_total: number; devoluciones_detalle?: Array<{ cantidad: number; estado_renglon?: string | null; articulos?: { sku: string | null; descripcion: string | null } | null }> | null }>
   /** Cómo se rindió. Ausente = réplica vieja */
-  rendiciones?: Array<{ id: string; estado: string; efectivo_declarado: number; efectivo_registrado: number; diferencia: number; created_at: string; confirmado_at: string | null }>
+  rendiciones?: Array<{ id: string; estado: string; efectivo_declarado: number; efectivo_registrado: number; diferencia: number; created_at: string; confirmado_at: string | null; /** Cobrado fuera del viaje que se rindió junto */ sueltos?: number }>
 }
 
 // ─── Mis viajes (= GET /api/chofer/calendario) ───────────────────────────────
@@ -339,7 +339,7 @@ export interface BilleteraData {
   efectivo: number
   desglose: { cobros_efectivo: number; fondo_viaje: number; gastos: number; cheques_monto: number; transferencias: number; en_rendicion: number }
   cheques_cantidad: number
-  /** Lo que tiene en mano y NO es de un viaje: se rinde aparte ("pagos.rendir"). Ausente = réplica vieja */
+  /** Lo que tiene en mano y NO es de un viaje: se rinde al cerrar el viaje en curso o, sin viaje, con "pagos.rendir". Ausente = réplica vieja */
   sin_viaje?: { pagos: number; efectivo: number; cheques_cantidad: number; cheques_monto: number }
   /** > 0 a favor del chofer, < 0 debe (sale de la cuenta personal si está vinculada) */
   saldo_cuenta_corriente: number
@@ -456,8 +456,9 @@ export interface OpDevolucion {
 }
 export interface OpParada { viaje_id: string; parada_id: string; cliente_id: string; estado: string; bultos_entregados?: number; motivo_no_entrega?: string; motivo_no_cobro?: string }
 export interface OpGasto { viaje_id: string | null; viaje_nombre?: string; categoria: string; monto: number; observaciones: string | null; foto_url: string | null }
-export interface OpFinalizar { viaje_id: string; efectivo_declarado: number; observaciones?: string | null }
-/** Rendir lo cobrado fuera de un viaje */
+/** incluye_sueltos: efectivo_declarado ya suma lo cobrado fuera del viaje (billetera única: se rinde todo junto) */
+export interface OpFinalizar { viaje_id: string; efectivo_declarado: number; observaciones?: string | null; incluye_sueltos?: boolean }
+/** Rendir la billetera sin un viaje en curso */
 export interface OpRendirSueltos { efectivo_declarado: number; observaciones?: string | null }
 export interface OpIniciar { viaje_id: string }
 

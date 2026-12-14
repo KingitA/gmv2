@@ -6,7 +6,10 @@ import { requireAuth } from "@/lib/auth"
 // El chofer finaliza su viaje: queda 'en_rendicion' Y se DECLARA la rendición
 // (rendicion_crear, estado abierta) con los cobros del viaje, para que la
 // oficina la vea en "Esperando la plata" de la Caja del Día y la controle
-// desde ahí. Body opcional: { efectivo_declarado, observaciones }.
+// desde ahí. Body opcional: { efectivo_declarado, observaciones, incluye_sueltos }.
+// incluye_sueltos (app v0.3.15): la billetera es UNA y se rinde todo junto (Juan, 14/12/2026): entra
+// también lo físico que el titular cobró fuera de un viaje. Lo manda quien ya lo sumó al efectivo
+// declarado; sin la marca (web, app vieja) queda en la billetera y no genera una diferencia falsa.
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -62,9 +65,22 @@ export async function POST(
       .select("id, pagos_detalle(tipo_pago, monto)")
       .eq("viaje_id", viajeId)
       .eq("estado", "pendiente_rendicion")
-    const pagoIds = (pagosViaje || []).map((p: any) => p.id)
+    let pagosSueltos: any[] = []
+    if (body.incluye_sueltos === true) {
+      const { data, error: sueltosErr } = await supabase
+        .from("pagos_clientes")
+        .select("id, pagos_detalle(tipo_pago, monto)")
+        .is("viaje_id", null)
+        .eq("cobrador_tipo", "chofer")
+        .eq("creado_por", viaje.chofer_id)
+        .eq("estado", "pendiente_rendicion")
+      if (sueltosErr) throw sueltosErr
+      pagosSueltos = data || []
+    }
+    const pagosRendir = [...(pagosViaje || []), ...pagosSueltos]
+    const pagoIds = pagosRendir.map((p: any) => p.id)
     if (pagoIds.length) {
-      const efectivoRegistrado = (pagosViaje || []).reduce(
+      const efectivoRegistrado = pagosRendir.reduce(
         (s: number, p: any) =>
           s + (p.pagos_detalle || []).filter((d: any) => d.tipo_pago === "efectivo").reduce((x: number, d: any) => x + Number(d.monto), 0),
         0,

@@ -62,6 +62,19 @@ describe("Chofer · cobro fuera de un viaje en la billetera", () => {
     expect(b.desglose.en_rendicion).toBe(9000)
   })
 
+  it("cerrar el viaje sin señal rinde todo junto; lo cobrado después queda en mano", () => {
+    const b = billeteraVisible(bill(), [
+      op("viaje.cobrar", cobro(SIN_VIAJE, [efectivo(1000)])), op("viaje.cobrar", cobro(V, [efectivo(500)])),
+      op("viaje.finalizar", { viaje_id: V, efectivo_declarado: 26500, incluye_sueltos: true }),
+      op("viaje.cobrar", cobro(SIN_VIAJE, [efectivo(250)])),
+    ])
+    expect(b.efectivo).toBe(250)
+    expect(b.sin_viaje).toEqual({ pagos: 1, efectivo: 250, cheques_cantidad: 0, cheques_monto: 0 })
+    expect(b.cheques_cantidad).toBe(0)
+    expect(b.desglose).toMatchObject({ cobros_efectivo: 250, cheques_monto: 0, en_rendicion: 29500 })
+    expect(b.cobros.filter((c) => c.estado === "en_mano")).toEqual([])
+  })
+
   it("anular sin señal un cobro suelto lo descuenta de las dos cuentas", () => {
     const b = billeteraVisible(bill(), [op("viaje.cobro_anular", { viaje_id: SIN_VIAJE, pago_id: "s1", cliente_id: C })])
     expect(b.sin_viaje).toMatchObject({ pagos: 1, efectivo: 0, cheques_monto: 3000 })
@@ -89,6 +102,13 @@ describe("Chofer · lista de pagos", () => {
   it("rendir lo suelto no marca como rendido lo del viaje, ni lo digital", () => {
     const r = pagosVisibles([pago("a"), pago("b", { viaje_id: V }), pago("c", { situacion: "a_confirmar" })], [op("pagos.rendir", { efectivo_declarado: 1 })])
     expect(Object.fromEntries(r.map((p) => [p.id, p.situacion]))).toEqual({ a: "en_rendicion", b: "en_mano", c: "a_confirmar" })
+  })
+
+  it("cerrar el viaje rinde todo junto: lo del viaje y lo suelto; sin la marca, solo lo del viaje", () => {
+    const pagos = [pago("a"), pago("b", { viaje_id: V }), pago("c", { situacion: "a_confirmar" })]
+    const estados = (p: object) => Object.fromEntries(pagosVisibles(pagos, [op("viaje.finalizar", { viaje_id: V, efectivo_declarado: 1, ...p })]).map((x) => [x.id, x.situacion]))
+    expect(estados({ incluye_sueltos: true })).toEqual({ a: "en_rendicion", b: "en_rendicion", c: "a_confirmar" })
+    expect(estados({})).toEqual({ a: "en_mano", b: "en_rendicion", c: "a_confirmar" })
   })
 
   it("el pago anulado sin señal sale de la lista", () => {

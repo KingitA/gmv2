@@ -453,7 +453,7 @@ const HANDLERS = {
     const pend = S.paradas.filter((x) => x.viaje_id === v.id && x.estado === "pendiente")
     if (pend.length) throw new Rechazo(`Quedan ${pend.length} parada(s) sin resolver: marcá cada una como entregada o no entregada.`)
     v.estado = "en_rendicion"; v.finalizado_at = ahora()
-    const pagos = S.pagos.filter((x) => x.viaje_id === v.id && x.estado === "pendiente_rendicion")
+    const pagos = S.pagos.filter((x) => (x.viaje_id === v.id || (p.incluye_sueltos && !x.viaje_id && x.creado_por === u.id && !x.declarado)) && x.estado === "pendiente_rendicion")
     for (const x of pagos) x.declarado = true
     S.rendiciones.push({ id: randomUUID(), viaje_id: v.id, pago_ids: pagos.map((x) => x.id), efectivo_declarado: Number(p.efectivo_declarado) || 0, estado: "abierta" })
     return { success: true, estado: "en_rendicion", pagos_declarados: pagos.length, replica: [parcheViaje(v.id), parcheBilletera(), parcheMe(u), parchePagos(u)] }

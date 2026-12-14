@@ -72,7 +72,7 @@ export async function GET(
     // Cómo se rindió (app → Mis viajes → un viaje anterior). Las devueltas al cobrador no cuentan.
     const { data: rendicionesViaje } = await supabase
       .from("rendiciones")
-      .select("id, estado, efectivo_declarado, efectivo_registrado, diferencia, created_at, confirmado_at")
+      .select("id, estado, efectivo_declarado, efectivo_registrado, diferencia, created_at, confirmado_at, rendicion_items(pagos_clientes(viaje_id, monto))")
       .eq("viaje_id", id)
       .neq("estado", "cancelada")
       .order("created_at", { ascending: true })
@@ -171,7 +171,11 @@ export async function GET(
       dinero: hoja?.dinero || null,
       tripulacion: hoja?.viaje.choferes || [],
       devoluciones: devolucionesViaje || [],
-      rendiciones: rendicionesViaje || [],
+      // sueltos = lo cobrado fuera del viaje que se rindió junto
+      rendiciones: (rendicionesViaje || []).map(({ rendicion_items, ...r }: any) => ({
+        ...r,
+        sueltos: (rendicion_items || []).map((i: any) => i.pagos_clientes).filter((p: any) => p && !p.viaje_id).reduce((s: number, p: any) => s + Number(p.monto), 0),
+      })),
       pedidos: pedidosConDatos,
       resumen: {
         total_pedidos: pedidosConDatos.length,

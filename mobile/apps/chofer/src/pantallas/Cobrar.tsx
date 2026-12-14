@@ -327,7 +327,7 @@ export function Cobrar() {
       }
       const detalle = extras.length ? ` repartido entre ${extras.length + 1} clientes` : ""
       const fisico = metodosPago.some((m) => m.monto > 0 && (m.tipo === "efectivo" || (m.tipo === "cheque" && !m.es_echeq)))
-      const sigue = !sinViaje ? "Se imputará al confirmar la rendición del viaje." : fisico ? "La plata queda en tu billetera: rendila desde ahí." : "Lo confirma oficina cuando entra."
+      const sigue = !sinViaje ? "Se imputará al confirmar la rendición del viaje." : fisico ? "La plata queda en tu billetera y se rinde con todo lo demás." : "Lo confirma oficina cuando entra."
       dejarAviso(online ? `✅ Cobro registrado por ${formatCurrency(totalMetodos)}${detalle}. ${sigue}` : `✅ Cobro por ${formatCurrency(totalMetodos)}${detalle} guardado en el equipo: se envía al volver la señal.`)
       setListo(true)
     } catch {

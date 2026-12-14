@@ -377,7 +377,22 @@ export function clienteDesdeParada(viajeId: string, parada: ParadaHoja, viajeEst
 
 // ─── Billetera ───────────────────────────────────────────────────────────────
 
+/** La billetera con todo lo que había en mano camino a la oficina. */
+function todoRendido(b: BilleteraData): BilleteraData {
+  return {
+    ...b,
+    efectivo: 0,
+    desglose: { ...b.desglose, cobros_efectivo: 0, fondo_viaje: 0, gastos: 0, cheques_monto: 0, en_rendicion: r2(b.desglose.en_rendicion + b.desglose.cobros_efectivo + b.desglose.cheques_monto) },
+    cheques_cantidad: 0,
+    sin_viaje: { pagos: 0, efectivo: 0, cheques_cantidad: 0, cheques_monto: 0 },
+    cobros: b.cobros.map((c) => (c.estado === "en_mano" ? { ...c, estado: "en_rendicion" as const } : c)),
+  }
+}
+
 export function billeteraVisible(b: BilleteraData, ops: ItemOutbox[]): BilleteraData {
+  // Cerró el viaje sin señal: se lleva TODO lo cobrado antes (billetera única); lo de después, en mano
+  const cierre = Math.max(-1, ...de<OpFinalizar>(vivas(ops), "viaje.finalizar").filter((x) => x.p.incluye_sueltos).map((x) => x.op.seq))
+  if (cierre >= 0) return billeteraVisible(todoRendido(billeteraVisible(b, ops.filter((o) => o.seq < cierre))), ops.filter((o) => o.seq > cierre))
   const out: BilleteraData = { ...b, desglose: { ...b.desglose }, cobros: [...b.cobros], gastos: [...b.gastos] }
   const suelta = { pagos: 0, efectivo: 0, cheques_cantidad: 0, cheques_monto: 0, ...b.sin_viaje }
   // Rendición de lo suelto hecha acá: se lleva lo cobrado ANTES (la cola sale en orden)
@@ -475,7 +490,7 @@ export function billeteraVisible(b: BilleteraData, ops: ItemOutbox[]): Billetera
 export function pagosVisibles(pagos: PagoChofer[], ops: ItemOutbox[], nombreViaje: (id: string) => string = () => ""): PagoChofer[] {
   const viv = vivas(ops)
   const anulados = new Set(de<OpCobroAnular>(viv, "viaje.cobro_anular").map((x) => x.p.pago_id))
-  const rindioSueltos = de<OpRendirSueltos>(viv, "pagos.rendir").length > 0
+  const rindioSueltos = de<OpRendirSueltos>(viv, "pagos.rendir").length > 0 || de<OpFinalizar>(viv, "viaje.finalizar").some((x) => x.p.incluye_sueltos)
   const rendidos = new Set(de<OpFinalizar>(viv, "viaje.finalizar").map((x) => x.p.viaje_id))
   const servidor = pagos
     .filter((p) => !anulados.has(p.id))

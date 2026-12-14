@@ -178,6 +178,7 @@ function ViajeAnterior({ v }: { v: ViajeDetalle }) {
           {(v.rendiciones ?? []).map((r) => (
             <div key={r.id} className="space-y-1.5 border-t border-gray-100 pt-2">
               <Linea etiqueta={`Rendido el ${fechaHora(r.created_at)}`} valor={r.estado === "confirmada" ? "✓ Confirmada" : "Esperando oficina"} />
+              {!!r.sueltos && <Linea etiqueta="Incluye cobros fuera del viaje" valor={formatCurrency(r.sueltos)} />}
               <Linea etiqueta="Efectivo que entregaste" valor={formatCurrency(Number(r.efectivo_declarado))} fuerte />
               {Math.abs(Number(r.diferencia)) > 0.01 && <Linea etiqueta="Diferencia" valor={`${formatCurrency(Math.abs(Number(r.diferencia)))} ${Number(r.diferencia) < 0 ? "de menos" : "de más"}`} rojo={Number(r.diferencia) < 0} />}
             </div>

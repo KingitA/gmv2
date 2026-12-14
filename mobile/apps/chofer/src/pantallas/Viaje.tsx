@@ -4,7 +4,7 @@ import { useNoEnviados, useOnline, useOverlay } from "@gm/core"
 import { fechaHoraCorta, Hoja } from "@gm/core/ui"
 import { DS, esEnCurso, type OpFinalizar, type OpIniciar } from "../datasets"
 import { paradasSinResolver, type ParadaVista } from "../datos/overlay"
-import { rechazosDe, useDescargaViaje, useEncolar, useRefrescarFilas, useViaje } from "../datos/hooks"
+import { rechazosDe, useBilletera, useDescargaViaje, useEncolar, useRefrescarAlEntrar, useRefrescarFilas, useViaje } from "../datos/hooks"
 import { AvisosAnulacion, AvisosBcra, Botones, dejarAviso, ESTADO_PARADA, fechaViaje, formatCurrency, Linea, MontoInput, Pantalla, Rechazos, round2, SinDescargar, SinEnviar, useAvisoEntrante, useToast } from "../ui"
 import { GastoHoja } from "./GastoHoja"
 import { AvisoAnticipado, textoBultos, useResultadoParada } from "./ResultadoParada"
@@ -33,6 +33,7 @@ export function Viaje() {
   const { toast, mostrar } = useToast()
   useAvisoEntrante(mostrar)
   useRefrescarFilas(DS.viajes, [viajeId])
+  useRefrescarAlEntrar(DS.billetera)
 
   const gasto = useOverlay("gasto")
   const rendir = useOverlay("rendir")
@@ -40,12 +41,18 @@ export function Viaje() {
 
   const [aviso, setAviso] = useState("")
   const [ocupado, setOcupado] = useState(false)
-  // Rendición
-  const [efectivoEntrega, setEfectivoEntrega] = useState(0)
+  // Rendición: la billetera es una y se rinde TODO junto (Juan, 14/12/2026): lo del viaje + lo cobrado
+  // desde Pagos. Solo plata física; transferencias y echeq los confirma oficina en Caja.
+  const { billetera } = useBilletera()
+  const sueltos = v?.viaje.es_titular ? billetera?.sin_viaje : undefined
+  const efectivoTotal = round2((v?.dinero?.efectivo_en_mano || 0) + (sueltos?.efectivo || 0))
+  // null = sin tocar: propone todo el efectivo en mano, aunque el dato llegue con la hoja ya abierta
+  const [entregaEscrita, setEfectivoEntrega] = useState<number | null>(null)
+  const efectivoEntrega = entregaEscrita ?? Math.max(0, efectivoTotal)
 
   useEffect(() => {
-    if (rendir.abierto && v?.dinero) {
-      setEfectivoEntrega(Math.max(0, v.dinero.efectivo_en_mano || 0))
+    if (rendir.abierto) {
+      setEfectivoEntrega(null)
       setAviso("")
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -82,6 +89,7 @@ export function Viaje() {
   if (!v) return <Pantalla titulo="Viaje" dataset={DS.viajes}>{null}</Pantalla>
 
   const { viaje, paradas, dinero } = v
+  const chequesTotal = (dinero?.cheques_cantidad ?? 0) + (sueltos?.cheques_cantidad ?? 0)
   const enCurso = esEnCurso(viaje.estado)
   const visitada = (p: ParadaVista) => p.cobrado > 0 || p.devuelto > 0
   const pendientes = paradas.filter((p) => p.estado === "pendiente" && !visitada(p))
@@ -99,7 +107,7 @@ export function Viaje() {
     if (!viaje.es_titular) return setAviso("El viaje lo rinde el chofer titular.")
     setOcupado(true)
     try {
-      const payload: OpFinalizar = { viaje_id: viajeId, efectivo_declarado: Math.max(0, efectivoEntrega) }
+      const payload: OpFinalizar = { viaje_id: viajeId, efectivo_declarado: Math.max(0, efectivoEntrega), ...(sueltos ? { incluye_sueltos: true } : {}) }
       await encolar("viaje.finalizar", payload, `Rendir viaje ${viaje.nombre || ""}`.trim())
       dejarAviso(online ? "Viaje enviado a rendición: oficina la ve en la Caja del Día y la confirma al recibir la plata." : "Cierre del viaje guardado en el equipo: se envía a oficina al volver la señal.")
       navigate("/", { replace: true })
@@ -239,7 +247,7 @@ export function Viaje() {
           <p className="text-base text-gray-600">{faltan === 1 ? "parada falta" : "paradas faltan"}</p>
         </div>
         <div className="rounded-2xl bg-white p-3 text-center shadow-sm">
-          <p className="text-2xl font-extrabold text-gray-900">{dinero ? formatCurrency(dinero.efectivo_en_mano) : "—"}</p>
+          <p className="text-2xl font-extrabold text-gray-900">{dinero ? formatCurrency(efectivoTotal) : "—"}</p>
           <p className="text-base text-gray-600">plata en mano{v.sinEnviar.cobros + v.sinEnviar.gastos > 0 ? " ⇪" : ""}</p>
         </div>
       </div>
@@ -269,8 +277,9 @@ export function Viaje() {
               <Linea etiqueta="A cuenta del viaje" valor={formatCurrency(dinero.fondo_entregado)} />
               <Linea etiqueta="+ Cobrado en efectivo" valor={formatCurrency(dinero.cobrado_efectivo)} />
               <Linea etiqueta="− Gastos" valor={formatCurrency(dinero.gastos_total)} rojo />
-              <div className="border-t pt-2"><Linea etiqueta="Efectivo en mano" valor={formatCurrency(dinero.efectivo_en_mano)} fuerte /></div>
-              {dinero.cheques_cantidad > 0 && <Linea etiqueta="Cheques que entregás" valor={`${dinero.cheques_cantidad} ${dinero.cheques_cantidad === 1 ? "cheque" : "cheques"}`} />}
+              {!!sueltos?.efectivo && <Linea etiqueta="+ Cobrado fuera del viaje" valor={formatCurrency(sueltos.efectivo)} />}
+              <div className="border-t pt-2"><Linea etiqueta="Efectivo en mano" valor={formatCurrency(efectivoTotal)} fuerte /></div>
+              {chequesTotal > 0 && <Linea etiqueta="Cheques que entregás" valor={`${chequesTotal} ${chequesTotal === 1 ? "cheque" : "cheques"}`} />}
 
             </div>
             {v.paradas.some((p) => p.devuelto > 0.005) && (
@@ -285,8 +294,8 @@ export function Viaje() {
             <div>
               <p className="mb-1 text-sm font-bold text-gray-700">Efectivo que entregás en oficina</p>
               <MontoInput valor={efectivoEntrega} onCambio={setEfectivoEntrega} className="min-h-12 w-full rounded-xl border-2 border-gray-200 px-4 py-3 text-xl font-bold" />
-              {dinero.efectivo_en_mano < -0.01 ? (
-                <p className="mt-1 text-xs font-medium text-amber-700">Gastaste más que el fondo + lo cobrado: pusiste {formatCurrency(-dinero.efectivo_en_mano)} de tu bolsillo. Queda a tu favor y oficina te lo reintegra.</p>
+              {efectivoTotal < -0.01 ? (
+                <p className="mt-1 text-xs font-medium text-amber-700">Gastaste más que el fondo + lo cobrado: pusiste {formatCurrency(-efectivoTotal)} de tu bolsillo. Queda a tu favor y oficina te lo reintegra.</p>
               ) : (
                 <p className="mt-1 text-xs text-gray-500">Lo que no entregues queda anotado en tu billetera.</p>
               )}

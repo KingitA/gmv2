@@ -69,6 +69,18 @@ export async function POST(
       return NextResponse.json({ error: "El viaje no está pendiente de rendición" }, { status: 400 })
     }
 
+    const admin = createAdminClient()
+    // La que declaró el chofer al finalizar puede traer también lo que cobró FUERA del viaje
+    // (billetera única, 14/12/2026): se confirma entera, así que todos sus pagos pasan por los
+    // controles de color y la post-confirmación.
+    const { data: yaAbierta } = await admin
+      .from("rendiciones")
+      .select("id, rendicion_items(pago_id)")
+      .eq("viaje_id", viajeId)
+      .eq("estado", "abierta")
+      .limit(1)
+      .maybeSingle()
+
     // Pagos a rendir: los seleccionados o todos los pendiente_rendicion del viaje
     let pagoIds: string[] = pagos_verificados || []
     if (!pagoIds.length) {
@@ -79,6 +91,7 @@ export async function POST(
         .eq("estado", "pendiente_rendicion")
       pagoIds = (pagos || []).map((p) => p.id)
     }
+    pagoIds = [...new Set([...pagoIds, ...((yaAbierta?.rendicion_items || []) as any[]).map((i) => i.pago_id as string)])]
     if (!pagoIds.length) {
       return NextResponse.json({ error: "El viaje no tiene pagos pendientes de rendición" }, { status: 400 })
     }
@@ -87,7 +100,6 @@ export async function POST(
     // rendicion_confirmar confirma dentro de SQL (kardex solo admite
     // BLANCO/NEGRO): color explícito de la oficina > derivado de las
     // imputaciones actuales del pago; sin resolver → 400 con la lista.
-    const admin = createAdminClient()
     const pagosSinColor: string[] = []
     for (const pagoId of pagoIds) {
       const { pendiente } = await resolverColorPendientes(
@@ -112,13 +124,6 @@ export async function POST(
     // ── 1. Crear la rendición (o reusar la que el chofer ya declaró al
     // finalizar el viaje — desde el fix del 21/09 "finalizar" la crea abierta) ──
     let rendicionId: string | null = null
-    const { data: yaAbierta } = await admin
-      .from("rendiciones")
-      .select("id")
-      .eq("viaje_id", viajeId)
-      .eq("estado", "abierta")
-      .limit(1)
-      .maybeSingle()
     if (yaAbierta) {
       rendicionId = yaAbierta.id
     } else {
@@ -217,6 +222,14 @@ export async function GET(
     const supabase = await createClient()
     const { id: viajeId } = await params
 
+    // Lo cobrado fuera del viaje que el chofer rindió junto (billetera única)
+    const { data: declaradas } = await supabase
+      .from("rendiciones")
+      .select("rendicion_items(pago_id)")
+      .eq("viaje_id", viajeId)
+      .neq("estado", "cancelada")
+    const declarados = (declaradas || []).flatMap((r: any) => (r.rendicion_items || []).map((i: any) => i.pago_id as string))
+
     const [
       { data: viaje },
       { data: pagos },
@@ -238,7 +251,7 @@ export async function GET(
           imputaciones(comprobante_id, monto_imputado, estado,
             comprobantes_venta!imputaciones_comprobante_id_fkey(tipo_comprobante, numero_comprobante))
         `)
-        .eq("viaje_id", viajeId)
+        .or(declarados.length ? `viaje_id.eq.${viajeId},id.in.(${declarados.join(",")})` : `viaje_id.eq.${viajeId}`)
         .in("estado", ["pendiente_rendicion", "confirmado"]),
       supabase
         .from("devoluciones")
