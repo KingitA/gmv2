@@ -1,7 +1,7 @@
 # Credicoop: el día que lleguen las credenciales de producción
 
-Estado al 10/12/2026: homologación enviada (planilla de evidencias + formulario 8040A). Pedimos
-habilitar todo de una; si no, pago de VEP y gestión de e-cheq recibidos se homologan después.
+Estado al 14/12/2026: evidencias APROBADAS por el banco con todos los permisos que usa el sistema (cuentas,
+transferenciasConFirma, echeqConFirma, beneficiarioEcheq, vepConFirma). Falta solo el formulario 8040A firmado.
 
 ## Qué manda el banco
 - Por mail, cifrado: el **client_id** y el certificado / clave de producción.
