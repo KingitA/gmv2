@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { requireAuth } from "@/lib/auth"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { leerMercadoPago } from "@/lib/bancos/lectura-servidor"
+import { encenderLecturaAutomatica, leerMercadoPago } from "@/lib/bancos/lectura-servidor"
 import { parseFecha } from "@/lib/formato"
 
 export const maxDuration = 60
@@ -23,7 +23,9 @@ export async function POST(request: Request) {
       hasta: parseFecha(body?.hasta) ?? undefined,
       usuarioId: auth.user?.id ?? null,
     })
-    return NextResponse.json({ success: true, ...res })
+    const automatica = await encenderLecturaAutomatica(createAdminClient())
+    if (automatica) console.log("[bancos] lectura automática:", automatica)
+    return NextResponse.json({ success: true, ...res, automatica })
   } catch (error: any) {
     console.error("[finanzas/extractos/mp] error:", error)
     return NextResponse.json({ error: error.message }, { status: 500 })

@@ -133,7 +133,7 @@ export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; de
   const { data: cuenta } = await db.from("cuentas_bancarias").select("id, nombre").ilike("banco", "%mercado%pago%").eq("activo", true).limit(1).maybeSingle()
   if (!cuenta) return { conectado: true as const, mensaje: "No hay cuenta bancaria MercadoPago activa" }
   const hasta = o.hasta ?? hoyISO()
-  const desde = o.desde ?? sumarDiasISO(hasta, -(o.dias ?? 7))
+  const desde = o.desde ?? (await desdeMP(db, cuenta.id, hasta, o.dias ?? 7))
   const token = process.env.MP_ACCESS_TOKEN!
 
   let ultimo: Awaited<ReturnType<typeof ultimoReporteMP>> = null
@@ -167,6 +167,42 @@ export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; de
   const saldo = await saldoMP().catch(() => null)
   if (saldo != null) await guardarSaldoBanco(db, { cuentaId: cuenta.id, saldo, al: ahoraISO(), fuente: "api_mp", usuarioId: o.usuarioId })
   return { conectado: true as const, cuenta: cuenta.nombre, desde, hasta, fuente_detalle, traidos: movimientos.length, importados: res?.importados ?? 0, duplicados: res?.duplicados ?? 0, matching: res?.matching ?? null, saldo }
+}
+
+/**
+ * Desde qué día pedir el reporte: los últimos `dias`, o desde el último movimiento completo que
+ * tenemos si la lectura estuvo parada más tiempo (hasta 60 días), para que no queden días sin leer.
+ */
+async function desdeMP(db: SupabaseClient, cuentaId: string, hasta: string, dias: number): Promise<string> {
+  const normal = sumarDiasISO(hasta, -dias)
+  const { data, error } = await db.from("banco_extractos_movimientos").select("fecha").eq("cuenta_bancaria_id", cuentaId)
+    .not("referencia_externa", "like", "mp:pay:%").not("referencia_externa", "like", "mp:fee:%")
+    .order("fecha", { ascending: false }).limit(1).maybeSingle()
+  if (error || !data?.fecha) return normal
+  const ultimo = sumarDiasISO(String(data.fecha).slice(0, 10), -1)
+  const tope = sumarDiasISO(hasta, -60)
+  if (ultimo >= normal) return normal
+  return ultimo < tope ? tope : ultimo
+}
+
+/**
+ * Enciende la lectura automática: la base necesita la dirección del sistema y la clave de las
+ * tareas programadas (bancos_consulta_ajustes). Si faltan, las completa; si alguien la apagó
+ * (activo = false) no la toca. Solo en producción. Devuelve lo que contestó la base, o null.
+ */
+export async function encenderLecturaAutomatica(db: SupabaseClient): Promise<string | null> {
+  const secreto = process.env.CRON_SECRET?.trim(), host = process.env.VERCEL_PROJECT_PRODUCTION_URL
+  if (process.env.VERCEL_ENV !== "production" || !secreto || !host) return null
+  const { data, error } = await db.from("bancos_consulta_ajustes").select("url, secreto, activo").eq("id", true).maybeSingle()
+  if (error) return `no se pudo leer la configuración: ${error.message}`
+  if (data && !data.activo) return "apagada a mano"
+  if (data?.url?.trim() && data?.secreto?.trim() === secreto) return "ya estaba encendida"
+  const { error: e2 } = await db.from("bancos_consulta_ajustes").upsert({
+    id: true, url: data?.url?.trim() || `https://${host}/api/cron/bancos-credicoop`, secreto, actualizado_at: ahoraISO(),
+  })
+  if (e2) return `no se pudo encender: ${e2.message}`
+  const { data: r, error: e3 } = await db.rpc("bancos_lectura_periodica")
+  return e3 ? `encendida, pero la base no pudo llamar: ${e3.message}` : `encendida: ${r}`
 }
 
 /**
