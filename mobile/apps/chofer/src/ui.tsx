@@ -509,6 +509,19 @@ export function useAbrirPdf(mostrar: (m: string, t?: "ok" | "err") => void) {
   )
 }
 
+/** Estado de un viaje en el calendario y en su detalle. */
+const ESTADO_VIAJE: Record<string, { label: string; cls: string }> = {
+  programado: { label: "PRÓXIMO", cls: "bg-blue-100 text-blue-800" },
+  despachado: { label: "LISTO PARA SALIR", cls: "bg-indigo-100 text-indigo-700" },
+  en_curso: { label: "EN CURSO", cls: "bg-green-100 text-green-700" },
+  en_rendicion: { label: "EN RENDICIÓN", cls: "bg-amber-100 text-amber-700" },
+  completado: { label: "FINALIZADO", cls: "bg-gray-100 text-gray-500" },
+}
+export const EstadoViaje = ({ estado }: { estado: string }) => {
+  const e = ESTADO_VIAJE[estado] ?? { label: estado, cls: "bg-gray-100 text-gray-600" }
+  return <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${e.cls}`}>{e.label}</span>
+}
+
 export const ESTADO_PARADA: Record<string, { label: string; cls: string }> = {
   pendiente: { label: "PENDIENTE", cls: "bg-gray-200 text-gray-700" },
   entregado: { label: "ENTREGADO", cls: "bg-green-600 text-white" },

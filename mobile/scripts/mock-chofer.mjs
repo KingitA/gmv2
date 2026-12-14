@@ -30,6 +30,9 @@ const uid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 const r2 = (n) => Math.round(n * 100) / 100
 const hoy = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" })
 const ahora = () => new Date().toISOString()
+const sumarDias = (iso, n) => new Date(Date.parse(iso + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10)
+/** "Viaje" de un cobro fuera de un viaje (= SIN_VIAJE en lib/mobile/sync/chofer.ts) */
+const SIN_VIAJE = "suelto"
 class Rechazo extends Error {}
 
 // ─── Fixture sintético ───────────────────────────────────────────────────────
@@ -60,6 +63,10 @@ function reset() {
     viajes: [
       { id: viajeId, nombre: "Reparto NECOCHEA 23/09", fecha: hoy(), estado: "despachado", chofer_id: chofer, zona: "NECOCHEA", iniciado_at: null, finalizado_at: null },
       { id: historicoId, nombre: "Reparto QUEQUÉN 16/09", fecha: "2026-09-16", estado: "completado", chofer_id: chofer, zona: "QUEQUÉN", iniciado_at: "2026-09-16T08:00:00Z", finalizado_at: "2026-09-16T18:00:00Z" },
+      // Mis viajes: dos próximos (uno con pedidos cargados y otro sin) y uno anterior con todo
+      { id: uid(5003), nombre: "Reparto MIRAMAR", fecha: sumarDias(hoy(), 3), dias: 2, estado: "programado", chofer_id: chofer, zona: "MIRAMAR", iniciado_at: null, finalizado_at: null },
+      { id: uid(5004), nombre: "Reparto TANDIL", fecha: sumarDias(hoy(), 8), estado: "programado", chofer_id: chofer, zona: "TANDIL", iniciado_at: null, finalizado_at: null },
+      { id: uid(5005), nombre: "Reparto LOBERÍA", fecha: sumarDias(hoy(), -6), estado: "completado", chofer_id: chofer, zona: "LOBERÍA", iniciado_at: ahora(), finalizado_at: ahora() },
     ],
     paradas: [], pedidos: [], comprobantes: [], pagos: [], devoluciones: [], gastos: [], fondos: [{ id: uid(6001), viaje_id: viajeId, monto: 50000, created_at: ahora() }],
     remitos: [], numeroDev: 42, rendiciones: [],
@@ -93,6 +100,18 @@ function reset() {
   S.comprobantes.push({ id: uid(4911), cliente_id: f.clientes[10].id, pedido_id: null, tipo_comprobante: "PRES", numero_comprobante: "0001-00009011", fecha: "2026-09-12", total_neto: 8000, total_factura: 8000, saldo_pendiente: 8000, estado_pago: "pendiente", anulado_en: null })
   // Un cobro ya registrado en el servidor (para probar la anulación de un cobro del servidor)
   S.pagos.push({ id: uid(8001), viaje_id: viajeId, cliente_id: f.clientes[5].id, monto: 5000, estado: "pendiente_rendicion", created_at: ahora(), creado_por: chofer, detalles: [{ tipo_pago: "efectivo", monto: 5000 }], imputaciones: [], observaciones: null, declarado: false })
+  // Próximo CON pedidos: uno con parada armada y otro todavía sin parada
+  const pedidoDe = (n, cli, viaje, estado, total) => S.pedidos.push({ id: uid(n), numero_pedido: "00" + n, fecha: hoy(), estado, total, bultos: 4, cliente_id: f.clientes[cli].id, viaje_id: viaje, observaciones: null, detalle: [], pago_contado_10: false, anticipo_pago_id: null })
+  const paradaDe = (n, cli, viaje, extra) => S.paradas.push({ id: uid(n), viaje_id: viaje, cliente_id: f.clientes[cli].id, orden: n % 10, exigir_cobro_anterior: false, exigir_cobro_actual: false, bloquear_entrega: false, motivo_bloqueo: null, nota_oficina: null, estado: "pendiente", bultos_entregados: null, motivo_no_entrega: null, motivo_no_cobro: null, resuelto_at: null, ...extra })
+  pedidoDe(3201, 12, uid(5003), "en_preparacion", 41000); paradaDe(2201, 12, uid(5003))
+  pedidoDe(3202, 13, uid(5003), "pendiente", 18500)
+  // Anterior: uno entregado y cobrado, otro no entregado; rendido con $ 500 de menos
+  const ayer = sumarDias(hoy(), -6) + "T15:00:00.000Z"
+  pedidoDe(3211, 14, uid(5005), "entregado", 30000); paradaDe(2211, 14, uid(5005), { estado: "entregado", bultos_entregados: 4, resuelto_at: ayer })
+  pedidoDe(3212, 15, uid(5005), "rechazado", 12000); paradaDe(2212, 15, uid(5005), { estado: "no_entregado", bultos_entregados: 0, motivo_no_entrega: "Estaba cerrado", resuelto_at: ayer })
+  S.pagos.push({ id: uid(8011), viaje_id: uid(5005), cliente_id: f.clientes[14].id, monto: 25000, estado: "confirmado", created_at: ayer, creado_por: chofer, detalles: [{ tipo_pago: "efectivo", monto: 10000 }, { tipo_pago: "cheque", monto: 15000, banco: "Banco Macro", numero_cheque: "00012345" }], imputaciones: [], observaciones: null, declarado: true })
+  S.devoluciones.push({ id: uid(8511), numero_devolucion: "DEV-00031", viaje_id: uid(5005), cliente_id: f.clientes[14].id, pedido_id: null, items: [{ articulo_id: f.articulos[3].id, cantidad: 2, precio_venta_original: 2500 }], monto_total: 5000, estado: "confirmada", altas: 1 })
+  S.rendiciones.push({ id: uid(8611), viaje_id: uid(5005), pago_ids: [uid(8011)], efectivo_declarado: 9500, efectivo_registrado: 10000, diferencia: -500, estado: "confirmada", created_at: ayer, confirmado_at: ayer })
   // Saldo de cada cliente = Σ saldos de sus comprobantes
   for (const c of f.clientes) c.saldo_actual = r2(S.comprobantes.filter((k) => k.cliente_id === c.id && !k.anulado_en).reduce((s, k) => s + k.saldo_pendiente, 0))
 }
@@ -101,7 +120,7 @@ reset()
 // ─── Vistas (= lib/viajes/hoja-ruta.ts y cliente-viaje.ts, simplificadas) ─────
 const clienteDe = (id) => S.f.clientes.find((c) => c.id === id)
 const viajeDe = (id) => S.viajes.find((v) => v.id === id)
-const pagosVivos = (viajeId, clienteId) => S.pagos.filter((p) => p.viaje_id === viajeId && (!clienteId || p.cliente_id === clienteId) && ["pendiente_rendicion", "confirmado", "pendiente"].includes(p.estado))
+const pagosVivos = (viajeId, clienteId) => S.pagos.filter((p) => p.viaje_id === (viajeId === SIN_VIAJE ? null : viajeId) && (!clienteId || p.cliente_id === clienteId) && ["pendiente_rendicion", "confirmado", "pendiente"].includes(p.estado))
 const compsDe = (clienteId) => S.comprobantes.filter((k) => k.cliente_id === clienteId && !k.anulado_en)
 
 function parada(pa) {
@@ -155,9 +174,13 @@ const filaViaje = (v) => ({
   paradas: S.paradas.filter((p) => p.viaje_id === v.id).sort((a, b) => a.orden - b.orden).map(parada),
   dinero: dinero(v.id),
   tripulacion: [{ usuario_id: v.chofer_id, nombre: "Chofer Demo", rol: "titular" }],
+  pedidos: S.pedidos.filter((p) => p.viaje_id === v.id).map((p) => ({ id: p.id, numero: p.numero_pedido, estado: p.estado, cliente_id: p.cliente_id, cliente_nombre: clienteDe(p.cliente_id).nombre, direccion: clienteDe(p.cliente_id).direccion, localidad: clienteDe(p.cliente_id).localidad, bultos: p.bultos, total_pedido: p.total })),
+  devoluciones: S.devoluciones.filter((d) => d.viaje_id === v.id).map((d) => ({ id: d.id, cliente_id: d.cliente_id, numero_devolucion: d.numero_devolucion, estado: d.estado, monto_total: d.monto_total, devoluciones_detalle: d.items.map((i) => ({ cantidad: i.cantidad, estado_renglon: null, articulos: S.f.articulos.find((a) => a.id === i.articulo_id) || null })) })),
+  rendiciones: S.rendiciones.filter((r) => r.viaje_id === v.id),
 })
 function filaCliente(viajeId, clienteId) {
-  const v = viajeDe(viajeId), c = clienteDe(clienteId)
+  const suelto = viajeId === SIN_VIAJE
+  const v = suelto ? { id: SIN_VIAJE, estado: "en_curso" } : viajeDe(viajeId), c = clienteDe(clienteId)
   if (!v || !c) return null
   const ped = S.pedidos.find((p) => p.viaje_id === viajeId && p.cliente_id === clienteId && p.estado !== "eliminado")
   const artDe = (id) => S.f.articulos.find((a) => a.id === id)
@@ -182,6 +205,14 @@ function filaCliente(viajeId, clienteId) {
     comprobantes_pendientes: pend, devoluciones: devs, pagos_registrados: pagos, cobros_sin_confirmar: clienteId === S.f.clientes[1].id ? [{ id: uid(8777), monto: 5000, created_at: ahora(), origen: "oficina" }] : [], otras_devoluciones: [],
     resumen: { saldo_anterior: c.saldo_actual, saldo_real: c.saldo_actual, saldo_proyectado: r2(c.saldo_actual - totalCob), pendiente_verificacion: totalCob, total_pedido: ped?.total || 0, total_devuelto: totalDev, total_cobrado: totalCob, total_a_cobrar: r2(c.saldo_actual + (ped?.total || 0) - totalDev), ya_cobrado: totalCob > 0 },
     viaje_estado: v.estado,
+    // Cobro sin viaje: el resumen de cuenta (el mock lo arma con los comprobantes y sus pagos)
+    ...(suelto ? { saldo_previo: 0, movimientos: compsDe(clienteId).flatMap((k) => {
+      const base = { fecha: `${k.fecha}T15:00:00Z`, numero_comprobante: k.numero_comprobante, observaciones: null, comprobante_tipo: k.tipo_comprobante }
+      // Lo cobrado sin confirmar todavía no está en el libro (la app lo muestra aparte)
+      const sinConfirmar = S.pagos.filter((p) => p.estado.startsWith("pendiente")).flatMap((p) => p.imputaciones).filter((i) => i.comprobante_id === k.id).reduce((t, i) => t + i.monto_imputado, 0)
+      const pagado = r2(k.total_factura - k.saldo_pendiente - sinConfirmar)
+      return [{ ...base, id: k.id + ":d", tipo_movimiento: k.tipo_comprobante === "PRES" ? "presupuesto" : "factura", debe: k.total_factura, haber: 0, referencia_tipo: "comprobante_venta", referencia_id: k.id }, ...(pagado > 0.005 ? [{ ...base, id: k.id + ":h", tipo_movimiento: "pago", debe: 0, haber: pagado, numero_comprobante: null, comprobante_tipo: null, referencia_tipo: "pago", referencia_id: null }] : [])]
+    }) } : {}),
     devolvible,
     comprobantes_ref: [...new Set(devs.flatMap((d) => d.devoluciones_detalle.map((x) => x.comprobante_venta_id)).filter(Boolean))].map((id) => S.comprobantes.find((k) => k.id === id)).filter(Boolean).map((k) => ({ id: k.id, tipo_comprobante: k.tipo_comprobante, numero_comprobante: k.numero_comprobante })),
     cobro: {
@@ -201,18 +232,20 @@ function filaCliente(viajeId, clienteId) {
 function billetera() {
   const vivos = new Set(S.viajes.filter((v) => ["programado", "despachado", "en_curso"].includes(v.estado)).map((v) => v.id))
   let efectivo = 0, chequesCant = 0, chequesMonto = 0, transf = 0, enRend = 0
+  const sv = { pagos: 0, efectivo: 0, cheques_cantidad: 0, cheques_monto: 0 }
   const cobros = S.pagos.filter((p) => ["pendiente_rendicion", "confirmado"].includes(p.estado)).map((p) => {
     const sinRendir = p.estado === "pendiente_rendicion"
+    if (sinRendir && !p.declarado && !p.viaje_id) { sv.pagos++; for (const d of p.detalles) { if (d.tipo_pago === "efectivo") sv.efectivo = r2(sv.efectivo + d.monto); else if (d.tipo_pago === "cheque") { sv.cheques_cantidad++; sv.cheques_monto = r2(sv.cheques_monto + d.monto) } } }
     if (sinRendir && !p.declarado) for (const d of p.detalles) { if (d.tipo_pago === "efectivo") efectivo += d.monto; else if (d.tipo_pago === "cheque") { chequesCant++; chequesMonto += d.monto } else transf += d.monto }
     else if (sinRendir && p.declarado) enRend += p.monto
-    return { id: p.id, fecha: p.created_at, cliente: clienteDe(p.cliente_id)?.nombre || "Cliente", viaje: viajeDe(p.viaje_id)?.nombre || "", monto: p.monto, metodos: [...new Set(p.detalles.map((d) => (d.tipo_pago === "cheque" ? `Cheque ${d.banco || ""} ${d.numero_cheque || ""}`.trim() : d.tipo_pago === "transferencia" ? "Transferencia" : "Efectivo")))], estado: p.estado === "confirmado" ? "rendido" : p.declarado ? "en_rendicion" : "en_mano", idempotency_key: p.idempotency_key || null }
+    return { id: p.id, fecha: p.created_at, cliente: clienteDe(p.cliente_id)?.nombre || "Cliente", viaje: viajeDe(p.viaje_id)?.nombre || "", sin_viaje: !p.viaje_id, monto: p.monto, metodos: [...new Set(p.detalles.map((d) => (d.tipo_pago === "cheque" ? `Cheque ${d.banco || ""} ${d.numero_cheque || ""}`.trim() : d.tipo_pago === "transferencia" ? "Transferencia" : "Efectivo")))], estado: p.estado === "confirmado" ? "rendido" : p.declarado ? "en_rendicion" : "en_mano", idempotency_key: p.idempotency_key || null }
   })
   const fondo = r2(S.fondos.filter((f) => vivos.has(f.viaje_id)).reduce((s, f) => s + f.monto, 0))
   const gastos = r2(S.gastos.filter((g) => vivos.has(g.viaje_id)).reduce((s, g) => s + g.monto, 0))
   return {
     id: "billetera", efectivo: r2(efectivo + fondo - gastos),
     desglose: { cobros_efectivo: r2(efectivo), fondo_viaje: fondo, gastos, cheques_monto: r2(chequesMonto), transferencias: r2(transf), en_rendicion: r2(enRend) },
-    cheques_cantidad: chequesCant, saldo_cuenta_corriente: -12500, cuenta_personal: { cliente_id: "cp", saldo_real: 12500, saldo_proyectado: 12500, a_favor: -12500, comisiones_ganadas: 0, retiros: 0 }, cobros,
+    sin_viaje: sv, cheques_cantidad: chequesCant, saldo_cuenta_corriente: -12500, cuenta_personal: { cliente_id: "cp", saldo_real: 12500, saldo_proyectado: 12500, a_favor: -12500, comisiones_ganadas: 0, retiros: 0 }, cobros,
     gastos: S.gastos.map((g) => ({ id: g.id, viaje: viajeDe(g.viaje_id)?.nombre || "", categoria: g.categoria, monto: g.monto, estado: g.estado, observaciones: g.observaciones, created_at: g.created_at })),
     fondos: S.fondos.map((f) => ({ id: f.id, viaje: viajeDe(f.viaje_id)?.nombre || "", monto: f.monto, created_at: f.created_at })),
   }
@@ -222,9 +255,19 @@ const me = (u) => {
   const res = (v) => ({ id: v.id, nombre: v.nombre, fecha: v.fecha, estado: v.estado, zonas: { nombre: v.zona } })
   return { id: "me", usuario: { id: u.id, nombre: u.nombre, email: u.email }, viaje_activo: (activos.find((v) => v.estado === "en_curso") || activos[0] || null) && res(activos.find((v) => v.estado === "en_curso") || activos[0]), historial: S.viajes.filter((v) => ["completado", "en_rendicion"].includes(v.estado)).map(res) }
 }
+const filasPagos = (u) => S.pagos.filter((p) => p.creado_por === u.id && p.estado !== "anulado").map((p) => ({
+  id: p.id, cliente_id: p.cliente_id, cliente: clienteDe(p.cliente_id)?.nombre || "Cliente", viaje_id: p.viaje_id, viaje: viajeDe(p.viaje_id)?.nombre || "", fecha: p.created_at, monto: p.monto,
+  situacion: p.estado === "confirmado" ? "confirmado" : p.estado === "rechazado" ? "rechazado" : p.estado === "pendiente" ? "a_confirmar" : p.declarado ? "en_rendicion" : "en_mano",
+  contado_10: !!p.contado, metodos: p.detalles.map((d) => ({ tipo: d.color_cheque === "ECHEQ" ? "echeq" : d.tipo_pago, monto: d.monto, detalle: d.tipo_pago === "cheque" ? [d.banco, d.numero_cheque].filter(Boolean).join(" · ") : d.numero_comprobante_pago || "" })),
+  imputaciones: p.imputaciones.map((i) => { const k = S.comprobantes.find((x) => x.id === i.comprobante_id); return { comprobante: `${k?.tipo_comprobante} ${k?.numero_comprobante}`, monto: i.monto_imputado } }),
+  a_cuenta: r2(Math.max(0, p.monto - p.imputaciones.reduce((x, i) => x + i.monto_imputado, 0))), idempotency_key: p.idempotency_key || null,
+})).sort((a, b) => b.fecha.localeCompare(a.fecha))
 const DATASETS = {
+  chofer_calendario: () => S.viajes.map((v) => ({ id: v.id, nombre: v.nombre, fecha: v.fecha, fecha_fin: sumarDias(v.fecha, (v.dias || 1) - 1), estado: v.estado, zonas: [v.zona], es_titular: true, clientes: new Set(S.pedidos.filter((p) => p.viaje_id === v.id && p.estado !== "eliminado").map((p) => p.cliente_id)).size })),
+  chofer_pagos: (u) => filasPagos(u),
   chofer_me: (u) => [me(u)],
-  chofer_viajes: () => S.viajes.map(filaViaje),
+  // Como el servidor: próximos y anteriores se bajan al entrar (?ids=)
+  chofer_viajes: () => S.viajes.filter((v) => ["despachado", "en_curso", "en_rendicion"].includes(v.estado)).map(filaViaje),
   chofer_viaje_clientes: () => S.paradas.filter((p) => ["despachado", "en_curso", "en_rendicion"].includes(viajeDe(p.viaje_id)?.estado)).map((p) => filaCliente(p.viaje_id, p.cliente_id)),
   chofer_billetera: () => [billetera()],
   chofer_clientes: () => S.f.clientes.map(({ id, nombre, razon_social, nombre_razon_social, cuit, codigo_cliente, direccion, localidad, saldo_actual }) => ({ id, nombre, razon_social, nombre_razon_social, cuit, codigo_cliente, direccion, localidad, saldo_actual })),
@@ -235,11 +278,12 @@ const PARCIALES = new Set(["chofer_viajes", "chofer_viaje_clientes"])
 
 // ─── Operaciones ─────────────────────────────────────────────────────────────
 let MODO_BCRA = "apto", MODO_OCR = "ok", RECHAZAR_COBROS = false
-const parcheViaje = (id) => { const v = viajeDe(id); return { dataset: "chofer_viajes", upserts: v ? [filaViaje(v)] : [], deletes: v ? [] : [id] } }
-const parcheClientes = (viajeId, ids, incluirAjenos = false) => ({ dataset: "chofer_viaje_clientes", upserts: ids.filter((c) => incluirAjenos || S.paradas.some((p) => p.viaje_id === viajeId && p.cliente_id === c)).map((c) => filaCliente(viajeId, c)), deletes: [] })
+const parcheViaje = (id) => { if (!id || id === SIN_VIAJE) return { dataset: "chofer_viajes", upserts: [], deletes: [] }; const v = viajeDe(id); return { dataset: "chofer_viajes", upserts: v ? [filaViaje(v)] : [], deletes: v ? [] : [id] } }
+const parcheClientes = (viajeId, ids, incluirAjenos = false) => ({ dataset: "chofer_viaje_clientes", upserts: ids.filter((c) => incluirAjenos || viajeId === SIN_VIAJE || S.paradas.some((p) => p.viaje_id === viajeId && p.cliente_id === c)).map((c) => filaCliente(viajeId, c)), deletes: [] })
+const parchePagos = (u, quitar = []) => ({ dataset: "chofer_pagos", upserts: filasPagos(u), deletes: quitar })
 const parcheBilletera = () => ({ dataset: "chofer_billetera", upserts: [billetera()], deletes: [] })
 const parcheMe = (u) => ({ dataset: "chofer_me", upserts: [me(u)], deletes: [] })
-const tripulante = (viajeId) => { const v = viajeDe(viajeId); if (!v) throw new Rechazo("El viaje ya no existe."); return v }
+const tripulante = (viajeId) => { if (viajeId === SIN_VIAJE) return { id: null, estado: "en_curso" }; const v = viajeDe(viajeId); if (!v) throw new Rechazo("El viaje ya no existe."); return v }
 
 const HANDLERS = {
   "viaje.iniciar": (u, p) => { const v = tripulante(p.viaje_id); if (v.estado === "despachado") { v.estado = "en_curso"; v.iniciado_at = ahora() } return { replica: [parcheViaje(v.id), parcheMe(u)] } },
@@ -290,7 +334,7 @@ const HANDLERS = {
         pagos.push({ cliente_id: cuerpo.cliente_id, pago_id: r.pago_id, monto: montos[i] })
       }
       const ids = [p.cliente_id, ...extras.map((e) => e.cliente_id)]
-      return { success: true, pago_id: pagos[pagos.length - 1].pago_id, pagos, estado: "pendiente_rendicion", replica: [parcheViaje(p.viaje_id), parcheClientes(p.viaje_id, ids, true), parcheBilletera()] }
+      return { success: true, pago_id: pagos[pagos.length - 1].pago_id, pagos, estado: "pendiente_rendicion", replica: [parcheViaje(p.viaje_id), parcheClientes(p.viaje_id, ids, true), parcheBilletera(), parchePagos(u)] }
     }
     const v = tripulante(p.viaje_id)
     if (!["despachado", "en_curso", "en_rendicion"].includes(v.estado)) throw new Rechazo("El viaje no está activo")
@@ -310,8 +354,8 @@ const HANDLERS = {
     const recortadas = []
     for (const i of imps) { const x = Math.min(i.monto_imputado, resta); if (x > 0.005) { recortadas.push({ ...i, monto_imputado: r2(x) }); resta = r2(resta - x) } }
     for (const i of recortadas) { const k = S.comprobantes.find((c) => c.id === i.comprobante_id); if (!k) throw new Rechazo("cobranza_crear: comprobante inexistente"); if (k.anulado_en) throw new Rechazo(`cobranza_crear: el comprobante ${k.numero_comprobante} está anulado — no se puede cobrar`) }
-    const pago = { id: randomUUID(), idempotency_key: m.idempotency_key || null, viaje_id: v.id, cliente_id: p.cliente_id, monto, estado: "pendiente_rendicion", created_at: ahora(), creado_por: u.id, detalles: (p.metodos || []).map((x) => ({ tipo_pago: x.tipo, monto: r2(Number(x.monto)), banco: x.banco_emisor || null, numero_cheque: x.numero_cheque || null, numero_comprobante_pago: x.numero_comprobante || null })), imputaciones: recortadas, contado: !!p.contado_general, ajuste, fotos: [...(p.comprobante_urls || []).map((c) => c.url), ...(p.fotos_pendientes || []).map(() => "https://placehold.co/640x300/e2e8f0/475569.png?text=Foto+pendiente+(mock)")], declarado: false }
-    const digitales = pago.detalles.filter((x) => ["transferencia", "deposito"].includes(x.tipo_pago))
+    const pago = { id: randomUUID(), idempotency_key: m.idempotency_key || null, viaje_id: v.id, cliente_id: p.cliente_id, monto, estado: "pendiente_rendicion", created_at: ahora(), creado_por: u.id, detalles: (p.metodos || []).map((x) => ({ tipo_pago: x.tipo, monto: r2(Number(x.monto)), banco: x.banco_emisor || null, numero_cheque: x.numero_cheque || null, color_cheque: x.color_cheque || null, numero_comprobante_pago: x.numero_comprobante || null })), imputaciones: recortadas, contado: !!p.contado_general, ajuste, fotos: [...(p.comprobante_urls || []).map((c) => c.url), ...(p.fotos_pendientes || []).map(() => "https://placehold.co/640x300/e2e8f0/475569.png?text=Foto+pendiente+(mock)")], declarado: false }
+    const digitales = pago.detalles.filter((x) => ["transferencia", "deposito"].includes(x.tipo_pago) || x.color_cheque === "ECHEQ")
     if (digitales.length) {
       pago.detalles = pago.detalles.filter((x) => !digitales.includes(x))
       const md = r2(digitales.reduce((s, x) => s + x.monto, 0))
@@ -333,7 +377,7 @@ const HANDLERS = {
       extras.push(ex.cliente_id)
     }
     // Saldo real del cliente NO baja hasta que oficina confirma (= libro mayor); el proyectado sí
-    return { success: true, pago_id: pago.id, estado: "pendiente_rendicion", replica: [parcheViaje(v.id), parcheClientes(v.id, [p.cliente_id, ...extras]), parcheBilletera()] }
+    return { success: true, pago_id: pago.id, estado: "pendiente_rendicion", replica: [parcheViaje(v.id), parcheClientes(p.viaje_id, [p.cliente_id, ...extras]), parcheBilletera(), parchePagos(u)] }
   },
   "viaje.cobro_anular": (u, p) => {
     const v = tripulante(p.viaje_id)
@@ -353,7 +397,7 @@ const HANDLERS = {
       for (const i of pago.imputaciones) { const k = S.comprobantes.find((c) => c.id === i.comprobante_id); if (k) { k.saldo_pendiente = r2(k.saldo_pendiente + i.monto_imputado); k.estado_pago = k.saldo_pendiente >= k.total_factura - 0.009 ? "pendiente" : "parcial" } }
       for (const ped of S.pedidos) if (ped.anticipo_pago_id === pago.id) { ped.anticipo_pago_id = null; ped.pago_contado_10 = false }
     }
-    return { success: true, ...(reabierta ? { parada_reabierta: true, mensaje: "La parada era \"NO ENTREGAR SIN COBRAR\": volvió a pendiente. Cobrá de nuevo o marcá \"no entregado\"." } : {}), replica: [parcheViaje(v.id), parcheClientes(v.id, [p.cliente_id]), parcheBilletera()] }
+    return { success: true, ...(reabierta ? { parada_reabierta: true, mensaje: "La parada era \"NO ENTREGAR SIN COBRAR\": volvió a pendiente. Cobrá de nuevo o marcá \"no entregado\"." } : {}), replica: [parcheViaje(v.id), parcheClientes(p.viaje_id, [p.cliente_id]), parcheBilletera(), parchePagos(u, [p.pago_id])] }
   },
   "viaje.devolucion": (u, p) => {
     const v = tripulante(p.viaje_id)
@@ -412,7 +456,16 @@ const HANDLERS = {
     const pagos = S.pagos.filter((x) => x.viaje_id === v.id && x.estado === "pendiente_rendicion")
     for (const x of pagos) x.declarado = true
     S.rendiciones.push({ id: randomUUID(), viaje_id: v.id, pago_ids: pagos.map((x) => x.id), efectivo_declarado: Number(p.efectivo_declarado) || 0, estado: "abierta" })
-    return { success: true, estado: "en_rendicion", pagos_declarados: pagos.length, replica: [parcheViaje(v.id), parcheBilletera(), parcheMe(u)] }
+    return { success: true, estado: "en_rendicion", pagos_declarados: pagos.length, replica: [parcheViaje(v.id), parcheBilletera(), parcheMe(u), parchePagos(u)] }
+  },
+  "pagos.rendir": (u, p) => {
+    const pagos = S.pagos.filter((x) => !x.viaje_id && x.creado_por === u.id && x.estado === "pendiente_rendicion" && !x.declarado)
+    if (!pagos.length) throw new Rechazo("No tenés plata para rendir fuera de un viaje.")
+    for (const x of pagos) x.declarado = true
+    const registrado = r2(pagos.flatMap((x) => x.detalles).filter((d) => d.tipo_pago === "efectivo").reduce((t, d) => t + d.monto, 0))
+    const rend = { id: randomUUID(), viaje_id: null, pago_ids: pagos.map((x) => x.id), efectivo_declarado: Number(p.efectivo_declarado) || 0, efectivo_registrado: registrado, diferencia: r2((Number(p.efectivo_declarado) || 0) - registrado), estado: "abierta", created_at: ahora(), confirmado_at: null }
+    S.rendiciones.push(rend)
+    return { success: true, rendicion_id: rend.id, replica: [parcheBilletera(), parchePagos(u)] }
   },
   "bcra.consultar": (u, p) => {
     const cheque = { banco: p.banco ?? null, numero_cheque: p.numero_cheque ?? null, monto: p.monto ?? null, cliente_nombre: p.cliente_nombre ?? null }
@@ -484,6 +537,7 @@ createServer(async (req, res) => {
     if (ids.length) {
       if (!PARCIALES.has(ds)) return json(400, { error: "Este dataset no admite refresco parcial." })
       const upserts = filas.filter((f) => ids.includes(f.id))
+      if (ds === "chofer_viajes") for (const id of ids) if (!upserts.some((f) => f.id === id) && viajeDe(id)) upserts.push(filaViaje(viajeDe(id)))
       // Cliente de afuera del viaje (agregado a un cobro conjunto): su ficha se arma a pedido, como en el servidor
       if (ds === "chofer_viaje_clientes") for (const id of ids) if (!upserts.some((f) => f.id === id)) { const i = id.indexOf(":"); const fila = i > 0 ? filaCliente(id.slice(0, i), id.slice(i + 1)) : null; if (fila) upserts.push(fila) }
       return json(200, { dataset: ds, generado_at: ahora(), upserts, deletes: ids.filter((id) => !upserts.some((f) => f.id === id)) })

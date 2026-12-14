@@ -60,7 +60,7 @@ export async function GET() {
     const { data: pendientes } = await supabase
       .from("pagos_clientes")
       .select(
-        "id, monto, fecha_pago, forma_pago, viaje_id, vendedor_id, cobrador_tipo, clientes(nombre), viajes(id, nombre)"
+        "id, monto, fecha_pago, forma_pago, viaje_id, vendedor_id, cobrador_tipo, creado_por, clientes(nombre), viajes(id, nombre)"
       )
       .eq("estado", "pendiente_rendicion")
 
@@ -115,7 +115,7 @@ export async function GET() {
     const cobradorIds = [
       ...new Set([
         ...rendiciones.map((r: any) => r.cobrador_id),
-        ...(pendientes || []).map((p: any) => p.vendedor_id),
+        ...(pendientes || []).map((p: any) => p.vendedor_id || (p.cobrador_tipo === "chofer" ? p.creado_por : null)),
       ]),
     ].filter(Boolean)
     const nombres = new Map<string, string>()
@@ -273,12 +273,15 @@ export async function GET() {
         sumarDesglose(v.desglose, p.id, Number(p.monto), p.forma_pago)
         if (p.fecha_pago > v.ultima_fecha) v.ultima_fecha = p.fecha_pago
         viajesMap.set((p as any).viaje_id, v)
-      } else if ((p as any).vendedor_id) {
-        const key = (p as any).vendedor_id
+      } else if ((p as any).vendedor_id || ((p as any).cobrador_tipo === "chofer" && (p as any).creado_por)) {
+        // Chofer que cobró SIN viaje (14/12/2026): agrupado por quien cobró, como un vendedor
+        const esChofer = !(p as any).vendedor_id
+        const key = (p as any).vendedor_id || (p as any).creado_por
         const g =
           vendedoresMap.get(key) || {
             cobrador_id: key,
-            titulo: nombres.get(key) || "Vendedor",
+            titulo: nombres.get(key) || (esChofer ? "Chofer" : "Vendedor"),
+            cobrador_tipo: esChofer ? "chofer" : "viajante",
             cantidad_pagos: 0,
             total: 0,
             pago_ids: [] as string[],

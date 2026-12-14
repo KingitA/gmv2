@@ -66,8 +66,16 @@ export async function GET(
     // Devoluciones pendientes de este viaje
     const { data: devolucionesViaje } = await supabase
       .from("devoluciones")
-      .select("id, cliente_id, monto_total, estado, numero_devolucion")
+      .select("id, cliente_id, monto_total, estado, numero_devolucion, devoluciones_detalle(cantidad, estado_renglon, articulos(sku, descripcion))")
       .eq("viaje_id", id)
+
+    // Cómo se rindió (app → Mis viajes → un viaje anterior). Las devueltas al cobrador no cuentan.
+    const { data: rendicionesViaje } = await supabase
+      .from("rendiciones")
+      .select("id, estado, efectivo_declarado, efectivo_registrado, diferencia, created_at, confirmado_at")
+      .eq("viaje_id", id)
+      .neq("estado", "cancelada")
+      .order("created_at", { ascending: true })
 
     const pagosPorCliente = new Map<string, number>()
     for (const p of pagosViaje || []) {
@@ -162,6 +170,8 @@ export async function GET(
       paradas: hoja?.paradas || [],
       dinero: hoja?.dinero || null,
       tripulacion: hoja?.viaje.choferes || [],
+      devoluciones: devolucionesViaje || [],
+      rendiciones: rendicionesViaje || [],
       pedidos: pedidosConDatos,
       resumen: {
         total_pedidos: pedidosConDatos.length,

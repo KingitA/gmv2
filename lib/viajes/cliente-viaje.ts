@@ -46,7 +46,7 @@ export interface ClienteViaje {
 }
 
 /** `timestamp` sin zona (la base lo guarda en UTC) → ISO con Z: si no, el equipo lo lee como hora local. */
-const comoUtc = (s: string | null | undefined) => (s && !/(Z|[+-]\d\d:?\d\d)$/.test(s) ? `${s}Z` : s)
+export const comoUtc = (s: string | null | undefined) => (s && !/(Z|[+-]\d\d:?\d\d)$/.test(s) ? `${s}Z` : s)
 
 export async function cargarClienteViaje(supabase: SupabaseClient, viajeId: string, clienteId: string, viajeEstado: string): Promise<ClienteViaje> {
   // Pedidos del viaje para este cliente. Pueden ser VARIOS (dos pedidos del mismo cliente en la

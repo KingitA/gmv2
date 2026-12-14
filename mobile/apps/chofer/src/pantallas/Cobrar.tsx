@@ -9,15 +9,17 @@ import { blobABase64, comprimirFoto, urlLocal } from "@gm/cheques/foto"
 import { ofreceAjuste, topeAjuste } from "@gm/cobro"
 import { borradorVacio, borrarBorradorCobro, guardarBorradorCobro, leerBorradorCobro, sanearMetodosRestaurados } from "../datos/borrador-cobro"
 import { montoDelPrincipal, validarCobroConjunto } from "@gm/cobro/conjunto"
-import { DS, ESTADOS_COBRABLES, idClienteViaje, nombreCliente, type ClienteBusqueda, type MetodoPayload, type OpCobrar } from "../datasets"
+import { DS, ESTADOS_COBRABLES, idClienteViaje, nombreCliente, SIN_VIAJE, type ClienteBusqueda, type MetodoPayload, type OpCobrar } from "../datasets"
 import { estadoCuentaVacio, resumenCuenta, type EstadoCuenta, type ResumenCuenta } from "../datos/cuenta-cobro"
 import { pdfComprobante, usePdf } from "../datos/comprobantes-pdf"
-import { buscarClientes, useClienteViaje, useClientesTodos, useCuentasBancarias, useEncolar, useRefrescarFilas, useViaje, uuidv4 } from "../datos/hooks"
+import { buscarClientes, useClienteViaje, useClientesTodos, useCuentaParaCobrar, useCuentasBancarias, useEncolar, useMe, useRefrescarFilas, useViaje, uuidv4 } from "../datos/hooks"
+import { viajeDelPago } from "../datos/pago-suelto"
 import { HojaPedido } from "./PedidoDetalle"
 import { SelectorCuenta } from "./SelectorCuenta"
 import { normalizarCuit } from "@gm/formato"
 import { AvisosBcra, CuitInput, dejarAviso, dejarAvisoSinCuit, FechaInput, formatCurrency, formatDateAR, GRACIA_TECLADO_MS, MontoInput, Pantalla, round2, SinDescargar, useBloqueoSalida, useBusqueda, useOverlayDinamico, useToast } from "../ui"
 
+// 14/12/2026: la MISMA pantalla cobra fuera de un viaje (/pagos/nuevo/:clienteId/cobrar, sin :viajeId).
 // Cobro en el reparto (= el sheet "Registrar Cobro" de la ficha web, ahora ruta propia).
 //  · Pedidos / comprobantes a cobrar (incluye anticipos a pedidos sin facturar): lo que
 //    components/pagos/ComprobantesSelector leía con supabase-js, ahora replicado en la ficha.
@@ -91,11 +93,16 @@ interface Agregado { cliente: ClienteBusqueda; estado: EstadoCuenta }
 export function Cobrar() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { viajeId = "", clienteId = "" } = useParams<{ viajeId: string; clienteId: string }>()
+  const { viajeId: viajeRuta, clienteId = "" } = useParams<{ viajeId: string; clienteId: string }>()
+  const { fila: me } = useMe()
+  const desdePagos = !viajeRuta
+  // Desde Pagos: a qué viaje va (o a ninguno) se decide en datos/pago-suelto.ts
+  const viajeId = viajeRuta ?? viajeDelPago(me?.viaje_activo?.id)
+  const sinViaje = viajeId === SIN_VIAJE
   const { api } = useRuntime()
   const online = useOnline()
   const encolar = useEncolar()
-  const { cliente: data, cargando, descargada } = useClienteViaje(viajeId, clienteId)
+  const { cliente: data, cargando, descargada } = useCuentaParaCobrar(viajeId, clienteId)
   const { viaje } = useViaje(viajeId)
   const cuentas = useCuentasBancarias()
   const { filas: clientesTodos } = useClientesTodos()
@@ -164,10 +171,10 @@ export function Cobrar() {
   useEffect(() => {
     if (!listo) return
     borrarBorradorCobro(viajeId, clienteId)
-    try { sessionStorage.setItem(CLAVE_VOLVER_A_PARADA, clienteId) } catch { /* noop */ }
+    if (!desdePagos) try { sessionStorage.setItem(CLAVE_VOLVER_A_PARADA, clienteId) } catch { /* noop */ }
     const pasos = dialogo.abierto && (location.state as { overlay?: boolean } | null)?.overlay ? 2 : 1
     if (indiceHistorial() >= pasos) navigate(-pasos)
-    else navigate(`/viajes/${viajeId}/clientes/${clienteId}`, { replace: true })
+    else navigate(desdePagos ? `/pagos/nuevo/${clienteId}` : `/viajes/${viajeId}/clientes/${clienteId}`, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listo])
 
@@ -319,7 +326,9 @@ export function Cobrar() {
         await encolar("bcra.consultar", consulta, `BCRA cheque ${m.numero_cheque || ""} ${clienteNombre}`.trim())
       }
       const detalle = extras.length ? ` repartido entre ${extras.length + 1} clientes` : ""
-      dejarAviso(online ? `✅ Cobro registrado por ${formatCurrency(totalMetodos)}${detalle}. Se imputará al confirmar la rendición del viaje.` : `✅ Cobro por ${formatCurrency(totalMetodos)}${detalle} guardado en el equipo: se envía al volver la señal.`)
+      const fisico = metodosPago.some((m) => m.monto > 0 && (m.tipo === "efectivo" || (m.tipo === "cheque" && !m.es_echeq)))
+      const sigue = !sinViaje ? "Se imputará al confirmar la rendición del viaje." : fisico ? "La plata queda en tu billetera: rendila desde ahí." : "Lo confirma oficina cuando entra."
+      dejarAviso(online ? `✅ Cobro registrado por ${formatCurrency(totalMetodos)}${detalle}. ${sigue}` : `✅ Cobro por ${formatCurrency(totalMetodos)}${detalle} guardado en el equipo: se envía al volver la señal.`)
       setListo(true)
     } catch {
       guardandoRef.current = false
@@ -377,6 +386,7 @@ export function Cobrar() {
           ⚠ La cuenta de este cliente todavía no está en el equipo: lo que cobres queda <b>a cuenta</b> (sin imputar a comprobantes). {online ? "Se está descargando…" : "Con señal se completa sola."}
         </div>
       )}
+      {sinViaje && <div className="border-b border-sky-200 bg-sky-50 px-5 py-2 text-center text-sm text-sky-900">Pago fuera de viaje: el efectivo y los cheques quedan en tu billetera.</div>}
       <AvisosBcra />
 
       <div className="space-y-5 p-4">
@@ -526,7 +536,7 @@ function CuentaAgregada({ viajeId, agregado, online, onEstado, onResumen, onQuit
           <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
             {online
               ? "⏳ Descargando la cuenta de este cliente…"
-              : "📡 Sin señal: la cuenta de un cliente que no está en este viaje se ve solo con señal. Podés tomarle plata a cuenta (sin imputar) y oficina la imputa después."}
+              : "📡 Sin señal: esta cuenta se ve solo con señal. Podés tomarle plata a cuenta (sin imputar) y oficina la imputa después."}
           </p>
         )}
       </div>
