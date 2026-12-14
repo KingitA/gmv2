@@ -71,7 +71,7 @@ async function duenosDeCbu(db: SupabaseClient, cbus: string[]): Promise<Map<stri
   for (const x of (antes.data ?? []) as Fila[]) {
     const k = Array.isArray(x.kardex_contable) ? x.kardex_contable[0] : x.kardex_contable
     const concepto = String(k?.concepto ?? "").trim()
-    if (concepto && !/^(cuenta |transferencia|banco)/i.test(concepto)) por.set(x.contraparte_cbu, { nombre: concepto.slice(0, 80), cuit: null })
+    if (concepto && !/^(cuenta |transferencia|banco|extracto|pago .* — )/i.test(concepto)) por.set(x.contraparte_cbu, { nombre: concepto.slice(0, 80), cuit: null })
   }
   for (const x of (pag.data ?? []) as Fila[]) if (x.pagador_nombre) por.set(x.cbu, { nombre: x.pagador_nombre, cuit: x.pagador_cuit ?? null })
   for (const x of (prov.data ?? []) as Fila[]) por.set(x.cbu, { nombre: x.nombre, cuit: normalizarCuit(x.cuit) })
