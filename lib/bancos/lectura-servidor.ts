@@ -92,6 +92,11 @@ export async function procesarLote(db: SupabaseClient, p: { cuentaId: string; le
   const rango = rangoDe(p.lecturas, banco)
   const existentes = rango ? await movimientosExistentes(db, cuenta.id, rango.desde, rango.hasta) : []
   const lote = prepararLote(banco, p.lecturas, existentes)
+  // MercadoPago ya entra solo por el reporte (con los impuestos aparte): un Excel o una captura del
+  // mismo período traería los mismos movimientos con el neto, duplicados.
+  if (banco === "mp" && mpConectado() && p.lecturas.some((l) => l.nombre !== "Reporte MercadoPago") && lote.filas.some((f) => f.fecha >= DESDE_REPORTE_MP)) {
+    throw new Error("MercadoPago ya se lee solo desde el 15/10/2026: esos movimientos ya están en el sistema.")
+  }
   if (!p.guardar) return { lote, guardados: 0, extracto_id: null, matching: null, saldo_guardado: false }
 
   const excluir = new Set(p.excluir ?? [])
@@ -121,6 +126,8 @@ export async function procesarLote(db: SupabaseClient, p: { cuentaId: string; le
 
 // ─── MercadoPago por API ─────────────────────────────────────────────────────
 
+/** Primer día leído por el reporte de MercadoPago */
+const DESDE_REPORTE_MP = "2026-10-15"
 export const mpConectado = () => !!process.env.MP_ACCESS_TOKEN
 
 /**
@@ -139,14 +146,14 @@ export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; de
 
   await prepararReporteMP(token).catch((e) => console.warn("[bancos] MP: columnas del reporte", e))
   let ultimo: Awaited<ReturnType<typeof ultimoReporteMP>> = null
-  try { ultimo = await ultimoReporteMP(token) } catch (e) { console.error("[bancos] MP sin reportes, uso la API de pagos", e) }
+  try { ultimo = await ultimoReporteMP(token, desde) } catch (e) { console.error("[bancos] MP sin reportes, uso la API de pagos", e) }
   if (ultimo !== null || (await pedirReporteMP(token, desde)).ok) {
     let r: ResultadoGuardado | null = null
     let reporte: string | null = null
     // Solo reportes recientes (de las últimas 48 h): uno viejo ya se importó.
     if (ultimo && Date.now() - Date.parse(ultimo.date_created) < 48 * 3600e3) {
       const csv = await bajarReporteMP(token, ultimo.file_name)
-      const lectura = leerReporteMP(csv)
+      const lectura = await abrirOperacionesMP(db, cuenta.id, csv)
       reporte = ultimo.file_name
       if (lectura.filas.length || lectura.saldo_final != null) {
         await completarNombresMP(db, token, lectura).catch((e) => console.warn("[bancos] MP: nombres", e))
@@ -174,6 +181,41 @@ export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; de
   const saldo = await saldoMP().catch(() => null)
   if (saldo != null) await guardarSaldoBanco(db, { cuentaId: cuenta.id, saldo, al: ahoraISO(), fuente: "api_mp", usuarioId: o.usuarioId })
   return { conectado: true as const, cuenta: cuenta.nombre, desde, hasta, fuente_detalle, traidos: movimientos.length, importados: res?.importados ?? 0, duplicados: res?.duplicados ?? 0, matching: res?.matching ?? null, saldo }
+}
+
+/**
+ * Lee el reporte con cada operación abierta en importe real + impuestos + comisión. Los renglones
+ * que se habían guardado con el neto y nadie resolvió pasan al importe real (sus impuestos entran
+ * como renglones nuevos); los ya resueltos quedan como están, con el neto.
+ */
+async function abrirOperacionesMP(db: SupabaseClient, cuentaId: string, csv: string) {
+  const todas = leerReporteMP(csv)
+  const netas = todas.abiertas.map((a) => a.neta)
+  const previos: Fila[] = []
+  for (let i = 0; i < netas.length; i += 80) {
+    const { data, error } = await db.from("banco_extractos_movimientos").select("id, referencia_externa, estado_matching, pago_id, vencimiento_id")
+      .eq("cuenta_bancaria_id", cuentaId).in("referencia_externa", netas.slice(i, i + 80))
+    if (error) throw new Error(error.message)
+    previos.push(...((data ?? []) as Fila[]))
+  }
+  if (!previos.length) return todas
+  const sinResolver = (m: Fila) => ["PENDIENTE", "SUGERIDO"].includes(m.estado_matching) && !m.pago_id && !m.vencimiento_id
+  const mantener = new Set(previos.filter((m) => !sinResolver(m)).map((m) => String(m.referencia_externa)))
+  const lectura = mantener.size ? leerReporteMP(csv, mantener) : todas
+  const bruta = new Map(lectura.abiertas.map((a) => [a.neta, a.bruta]))
+  const aCambiar = previos.filter((m) => sinResolver(m) && bruta.has(m.referencia_externa))
+  for (let i = 0; i < aCambiar.length; i += 10) {
+    const rs = await Promise.all(aCambiar.slice(i, i + 10).map((m) => {
+      const clave = bruta.get(m.referencia_externa)!
+      const [, monto, saldo] = clave.split("|")
+      return db.from("banco_extractos_movimientos")
+        .update({ referencia_externa: clave, monto: Number(monto) / 100, saldo_banco: Number(saldo.slice(1)) / 100, estado_matching: "PENDIENTE", kardex_id: null })
+        .eq("id", m.id).eq("estado_matching", m.estado_matching).eq("referencia_externa", m.referencia_externa)
+    }))
+    for (const x of rs) if (x.error) throw new Error(`MercadoPago: no se pudo separar un movimiento: ${x.error.message}`)
+  }
+  if (aCambiar.length) console.log("[bancos] MP: movimientos pasados al importe real", aCambiar.length)
+  return lectura
 }
 
 /**

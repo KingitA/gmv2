@@ -49,12 +49,12 @@ export async function pedirReporteMP(token: string, desde: string): Promise<{ ok
 
 interface ReporteListado { file_name: string; begin_date: string; end_date: string; date_created: string; status?: string }
 
-/** El reporte listo más nuevo (por fecha de creación), o null. */
-export async function ultimoReporteMP(token: string): Promise<ReporteListado | null> {
+/** El reporte listo más nuevo que empieza en `desde` (AAAA-MM-DD) o antes, o null: uno más corto dejaría días sin leer. */
+export async function ultimoReporteMP(token: string, desde: string): Promise<ReporteListado | null> {
   const r = await mp("/v1/account/release_report/list", token)
   if (!r.ok) throw new Error(`MercadoPago: no se pudo listar los reportes (HTTP ${r.status})`)
   const lista = ((await r.json()) ?? []) as ReporteListado[]
-  const listos = lista.filter((x) => x.file_name && /\.csv$/i.test(x.file_name))
+  const listos = lista.filter((x) => x.file_name && /\.csv$/i.test(x.file_name) && String(x.begin_date).slice(0, 10) <= desde)
   listos.sort((a, b) => Date.parse(b.date_created) - Date.parse(a.date_created))
   return listos[0] ?? null
 }
@@ -99,10 +99,29 @@ const centavos = (n: number) => Math.round(n * 100)
  * Las reservas (reserve_for_payout / reserve_for_payment) vienen de a pares que se anulan:
  * se saltean. El saldo de cada renglón se calcula desde el saldo inicial del reporte, y al
  * final tiene que dar el total que informa MP.
+ *
+ * MP informa el neto; acá cada operación se abre como en un banco: el importe real (bruto, el que
+ * informó el cliente o el de la orden de pago) y, aparte, sus impuestos y la comisión, que siguen
+ * el circuito de gastos bancarios. `mantener` = claves netas que ya se resolvieron así: no se abren.
  */
-export function leerReporteMP(csv: string): Lectura {
+export interface ReporteLeido extends Lectura {
+  /** Operaciones abiertas: la clave del renglón neto de antes y la del importe real */
+  abiertas: { neta: string; bruta: string }[]
+}
+
+/** La misma clave que arma lib/bancos/lectura/identidad.ts para MP con saldo corrido. */
+const claveMP = (fecha: string, monto: number, saldo: number) => `mp:${fecha}|${monto}|s${saldo}`
+
+const IMPUESTO = (detalle: string, entidad: string, entra: boolean): string => {
+  if (entidad === "debitos_creditos") return `Impuesto Ley 25.413 s/${entra ? "créditos" : "débitos"}`
+  if (entidad === "sircupa") return "Recaudación IIBB SIRCUPA"
+  if (/sirtac/.test(detalle)) return "Recaudación IIBB SIRTAC"
+  return `Impuesto ${[detalle, entidad].filter(Boolean).join(" ").replace(/_/g, " ")}`
+}
+
+export function leerReporteMP(csv: string, mantener: ReadonlySet<string> = new Set()): ReporteLeido {
   const lineas = csv.replace(/^﻿/, "").split(/\r?\n/).filter((l) => l.trim())
-  if (!lineas.length) return { nombre: "Reporte MercadoPago", origen: "archivo", orden: "viejo_primero", filas: [] }
+  if (!lineas.length) return { nombre: "Reporte MercadoPago", origen: "archivo", orden: "viejo_primero", filas: [], abiertas: [] }
   const sep = lineas[0].includes(";") ? ";" : ","
   const cab = campos(lineas[0], sep).map((c) => c.trim().toUpperCase())
   const i = (n: string) => cab.indexOf(n)
@@ -114,6 +133,7 @@ export function leerReporteMP(csv: string): Lectura {
   let saldoInicial: number | null = null, saldoFinal: number | null = null
   let saldo = 0
   const filas: FilaLeida[] = []
+  const abiertas: { neta: string; bruta: string }[] = []
   let desde: string | null = null, hasta: string | null = null
   for (const l of lineas.slice(1)) {
     const c = campos(l, sep)
@@ -124,6 +144,7 @@ export function leerReporteMP(csv: string): Lectura {
     if (tipo !== "release" || desc.startsWith("reserve_for_")) continue
     const monto = cred - deb
     if (!monto) continue
+    const antes = saldo
     saldo += centavos(monto)
     const f = (c[iF] ?? "").trim()  // 2026-12-09T11:22:52.000-03:00 (ya en hora argentina)
     const fecha = f.slice(0, 10), hora = f.slice(11, 19)
@@ -137,29 +158,52 @@ export function leerReporteMP(csv: string): Lectura {
       if (dato(c, iSub) === "QR" || dato(c, iPos)) concepto = "Cobro con QR"
       else if (iPN >= 0 && !pagador) concepto = "Transferencia de otro banco"
     }
-    // Lo que se informó en la transferencia es el bruto; MP acredita / debita con impuestos y comisión
-    const bruto = Number(dato(c, iB) || 0)
+    const bruto = centavos(Number(dato(c, iB) || 0))
     const op = (c[iS] ?? "").trim()
+    // Descuentos: impuestos (uno por uno) + comisión. Si no explican la diferencia exacta, no se abre.
+    const descuentos: { concepto: string; monto: number }[] = []
+    if (bruto && bruto !== centavos(monto) && Math.sign(bruto) === Math.sign(monto)) {
+      const impuestos = centavos(Number(dato(c, i("TAXES_AMOUNT")) || 0))
+      const uno = [...dato(c, i("TAXES_DISAGGREGATED")).matchAll(/"?amount"?:\s*(-?[\d.]+),\s*"?detail"?:\s*"?(\w+)"?,\s*"?financial_entity"?:\s*"?(\w+)"?/g)]
+        .map((x) => ({ concepto: IMPUESTO(x[2], x[3], monto > 0), monto: centavos(Number(x[1])) }))
+      if (uno.reduce((a, x) => a + x.monto, 0) === impuestos) descuentos.push(...uno)
+      else descuentos.push({ concepto: "Impuestos MercadoPago", monto: impuestos })
+      const comision = ["MP_FEE_AMOUNT", "FINANCING_FEE_AMOUNT", "SHIPPING_FEE_AMOUNT", "COUPON_AMOUNT"]
+        .reduce((a, k) => a + centavos(Number(dato(c, i(k)) || 0)), 0)
+      descuentos.push({ concepto: "Comisión MercadoPago", monto: comision })
+    }
+    const neta = claveMP(fecha, centavos(monto), saldo)
+    const abrir = descuentos.length > 0 && !mantener.has(neta) && bruto + descuentos.reduce((a, x) => a + x.monto, 0) === centavos(monto)
+    const importe = abrir ? bruto / 100 : monto
+    if (abrir) { saldo = antes + bruto; abiertas.push({ neta, bruta: claveMP(fecha, bruto, saldo) }) }
     filas.push({
       fecha, hora, concepto,
       detalle: [
         pagador,
-        bruto && centavos(Math.abs(bruto)) !== centavos(Math.abs(monto)) ? `bruto ${moneda(Math.abs(bruto))} (${moneda(Math.abs(Math.abs(bruto) - Math.abs(monto)))} de impuestos y comisión)` : "",
+        abrir ? `${monto > 0 ? "acreditó" : "debitó"} ${moneda(Math.abs(monto))} con impuestos${monto > 0 ? " y comisión" : ""}` : "",
         op ? `N° ${op}` : "",
       ].filter(Boolean).join(" · "),
       contraparte_nombre: pagador,
       contraparte_cuit: pagador ? normalizarCuit(dato(c, iPC)) : null,
       contraparte_cbu: cbu.length === 22 ? cbu : null,
       referencia: op || null,
-      monto,
+      monto: importe,
       saldo: saldo / 100,
     })
+    if (abrir) for (const d of descuentos) {
+      if (!d.monto) continue
+      saldo += d.monto
+      filas.push({
+        fecha, hora, concepto: d.concepto, detalle: [pagador, op ? `N° ${op}` : ""].filter(Boolean).join(" · "),
+        contraparte_nombre: "", referencia: op || null, monto: d.monto / 100, saldo: saldo / 100,
+      })
+    }
   }
   if (saldoInicial != null && saldoFinal != null && centavos(saldoFinal) !== saldo) {
     throw new Error(`El reporte de MercadoPago no cierra: saldo calculado ${saldo / 100} y MP informa ${saldoFinal}`)
   }
   return {
     nombre: "Reporte MercadoPago", origen: "archivo", orden: "viejo_primero", filas,
-    saldo_inicial: saldoInicial, saldo_final: saldoFinal, periodo_desde: desde, periodo_hasta: hasta,
+    saldo_inicial: saldoInicial, saldo_final: saldoFinal, periodo_desde: desde, periodo_hasta: hasta, abiertas,
   }
 }

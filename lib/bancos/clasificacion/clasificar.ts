@@ -11,7 +11,7 @@
 import type { BancoLectura } from "../lectura/tipos"
 import type { ConceptoId } from "./conceptos"
 
-export const VERSION_CLASIFICACION = 1
+export const VERSION_CLASIFICACION = 2
 
 /** Mayúsculas, sin acentos, guiones raros (−–—) como "-", espacios simples. */
 export function normalizarConcepto(s: string | null | undefined): string {
@@ -52,7 +52,8 @@ const REGLAS: Regla[] = [
   // MercadoPago: "Pago de impuestos <a quién se transfirió>" = 0,6 % de la transferencia (Ley 25.413 s/débitos)
   { id: "ley25413_debitos", re: /^PAGO DE IMPUESTOS?\b/, bancos: ["mp"] },
   // "Recaudacion SIRCREB CM - Condicion E" · "REG.REC.SIRCREB" · "INGRESOS BRUTOS SIRCREB"
-  { id: "sircreb", re: /SIRCREB/ },
+  // MercadoPago: SIRCUPA (cuentas de pago) y SIRTAC (cobros con QR / tarjeta) son la misma recaudación de IIBB
+  { id: "sircreb", re: /SIRCREB|SIRCUPA|SIRTAC/ },
   // "Percepcion IVA RG 2408 s/Comis-Gastos" · "RETEN. I.V.A. RG.2408"
   { id: "percepcion_iva", re: /2408/ },
   // "Percep Ingr Brutos Bs.As. - Categoria 1" · "GRAVAMEN IB PERCEP. BA" · "IMPUESTO I.BRUTOS - PERCEPCION"
@@ -90,7 +91,7 @@ const REGLAS: Regla[] = [
   // ── Operativos (no son gastos: transferencias, DEBIN, cheques, depósitos, ventas)
   {
     id: "movimiento",
-    re: /TRANSF|DEBIN|\bDEB\.TRAN|ACRED.*VALORES|CHEQUE|ECHEQ|\bCH\.|DEPOSITO|\bDEP\.|CAM\.FED|HABERES|LIQUIDACION DE DINERO|COBRADO POR CAJA|\bBIP\b|EMIS TRANSF|\bGIRO\b|PAGO CHEQUE|RECHAZAD|CREDITO INMEDIATO|DEBITO INMEDIATO/,
+    re: /^COBRO CON QR|^PAGO CON MERCADOPAGO|TRANSF|DEBIN|\bDEB\.TRAN|ACRED.*VALORES|CHEQUE|ECHEQ|\bCH\.|DEPOSITO|\bDEP\.|CAM\.FED|HABERES|LIQUIDACION DE DINERO|COBRADO POR CAJA|\bBIP\b|EMIS TRANSF|\bGIRO\b|PAGO CHEQUE|RECHAZAD|CREDITO INMEDIATO|DEBITO INMEDIATO/,
   },
 ]
 
