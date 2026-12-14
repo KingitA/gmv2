@@ -7,8 +7,7 @@ habilitar todo de una; si no, pago de VEP y gestión de e-cheq recibidos se homo
 - Por mail, cifrado: el **client_id** y el certificado / clave de producción.
 - Por teléfono (Seguridad Informática, al celular del punto 21): la clave para descifrarlo.
 - Hay que pedirles, si no viene en el mail: la **URL de producción** y el **realm** (en homologación
-  son `https://homoapibccl.bancocredicoop.coop` y `homologacion`), y el **número de adherente** real
-  de Banca Internet Empresa.
+  son `https://homoapibccl.bancocredicoop.coop` y `homologacion`). El **número de adherente** es nuestro y ya lo tenemos: no se lo pedimos al banco.
 
 ## Qué hago yo (Juan solo me pasa lo que llegó)
 1. Generar o descifrar la clave privada. **Nunca** al repositorio ni a la base: solo a Vercel.
