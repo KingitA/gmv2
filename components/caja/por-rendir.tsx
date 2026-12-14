@@ -134,7 +134,7 @@ export function PorRendir({ recarga }: { recarga: number }) {
             </span>
             <span className="flex-1 min-w-0 truncate"><Desglose d={v.desglose} /></span>
             <span className="w-[130px] flex-none text-right text-[13.5px] font-bold text-slate-700" style={NUM}>{moneda(v.total)}</span>
-            <span className="w-[220px] flex-none text-right text-[11px] text-slate-400">Declara el vendedor desde su app</span>
+            <span className="w-[220px] flex-none text-right text-[11px] text-slate-400">Declara el {v.cobrador_tipo === "chofer" ? "chofer" : "vendedor"} desde su app</span>
           </div>
         ))}
       </div>

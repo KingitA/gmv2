@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { cuitDigitos, formatCuit } from "@gm/formato"
 import { useDataset, useFila, useMetaDataset, useNoEnviados, useOnline, useRuntime, useSesion, uuidv4, type ItemOutbox } from "@gm/core"
-import { DS, idClienteViaje, type Articulo, type BilleteraData, type ChoferMe, type ClienteBusqueda, type ClienteViajeRow, type CuentaBancaria, type ViajeDetalle } from "../datasets"
-import { billeteraVisible, clienteDesdeParada, clienteVisible, estadoDescarga, viajeVisible, type ClienteVista, type ViajeVista } from "./overlay"
+import { DS, idClienteViaje, SIN_VIAJE, type PagoChofer, type ViajeCalendario, type Articulo, type BilleteraData, type ChoferMe, type ClienteBusqueda, type ClienteViajeRow, type CuentaBancaria, type ViajeDetalle } from "../datasets"
+import { billeteraVisible, clienteDesdeCatalogo, pagosVisibles, clienteDesdeParada, clienteVisible, estadoDescarga, viajeVisible, type ClienteVista, type ViajeVista } from "./overlay"
 
 export { uuidv4 }
 
@@ -69,14 +69,17 @@ export function useClienteViaje(viajeId: string | undefined, clienteId: string |
   const id = viajeId && clienteId ? idClienteViaje(viajeId, clienteId) : undefined
   const { fila, cargando } = useFila<ClienteViajeRow>(DS.clientesViaje, id)
   const { viaje } = useViaje(viajeId)
+  // Sin viaje no hay hoja de ruta de donde sacar lo mínimo: sale de la lista de clientes
+  const { fila: enCatalogo } = useFila<ClienteBusqueda>(DS.clientes, viajeId === SIN_VIAJE ? clienteId : undefined)
   const ops = useNoEnviados()
   const cliente = useMemo(() => {
+    if (!fila && viajeId === SIN_VIAJE) return enCatalogo ? { ...clienteVisible(clienteDesdeCatalogo(enCatalogo), ops), parcial: true } : null
     if (fila) return clienteVisible(fila, ops)
     const parada = viaje?.paradas.find((p) => p.cliente_id === clienteId)
     if (!viaje || !parada || !viajeId) return null
     // La parada ya lleva los cobros/devoluciones sin enviar (overlay del viaje): no volver a sumarlos
     return { ...clienteDesdeParada(viajeId, parada, viaje.viaje.estado), parcial: true }
-  }, [fila, ops, viaje, viajeId, clienteId])
+  }, [fila, ops, viaje, viajeId, clienteId, enCatalogo])
   return { cliente, cargando, descargada: !!fila }
 }
 
@@ -115,6 +118,37 @@ export function useBilletera(): { billetera: BilleteraData | null; cargando: boo
   const { fila, cargando } = useFila<BilleteraData>(DS.billetera, "billetera")
   const ops = useNoEnviados()
   return { billetera: useMemo(() => (fila ? billeteraVisible(fila, ops) : null), [fila, ops]), cargando }
+}
+
+// ─── Mis viajes y Pagos ─────────────────────────────────────────────────────
+
+/**
+ * Filas que se bajan al entrar (un viaje viejo o próximo, la cuenta de un cliente fuera de un viaje)
+ * no están en la descarga completa del dataset: el próximo sync las borra del equipo con la pantalla
+ * abierta. Se conserva la última que se vio y, si falta, se vuelve a pedir.
+ */
+export function useConservada<T>(clave: string, valor: T | null): T | null {
+  const [ultima, setUltima] = useState<{ clave: string; valor: T } | null>(null)
+  useEffect(() => { if (valor) setUltima({ clave, valor }) }, [clave, valor])
+  return valor ?? (ultima?.clave === clave ? ultima.valor : null)
+}
+
+/** La cuenta de un cliente para cobrarle: en un viaje, la de siempre; sin viaje, se baja al entrar. */
+export function useCuentaParaCobrar(viajeId: string, clienteId: string) {
+  const r = useClienteViaje(viajeId, clienteId)
+  const suelto = viajeId === SIN_VIAJE
+  const completa = useConservada(`${viajeId}:${clienteId}`, suelto && r.descargada ? r.cliente : null)
+  useRefrescarFilas(DS.clientesViaje, [suelto && !r.descargada ? idClienteViaje(viajeId, clienteId) : undefined])
+  return completa && !r.descargada ? { ...r, cliente: completa, descargada: true } : r
+}
+
+export const useCalendario = () => useDataset<ViajeCalendario>(DS.calendario)
+
+export function usePagos(): { pagos: PagoChofer[]; cargando: boolean } {
+  const { filas, cargando } = useDataset<PagoChofer>(DS.pagos)
+  const { filas: viajes } = useCalendario()
+  const ops = useNoEnviados()
+  return { pagos: useMemo(() => pagosVisibles(filas, ops, (id) => viajes.find((v) => v.id === id)?.nombre || "Viaje"), [filas, ops, viajes]), cargando }
 }
 
 // ─── Catálogos ───────────────────────────────────────────────────────────────

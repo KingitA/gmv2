@@ -13,7 +13,7 @@ export const MINUTOS_REFRESCO = 5
 export const MINUTOS_DATO_VIEJO = 15
 /** Entre dos rondas de refresco automático, como mínimo */
 const PAUSA_MS = 2 * 60_000
-const CLAVES = [DS.me, DS.viajes, DS.billetera]
+const CLAVES = [DS.me, DS.viajes, DS.billetera, DS.pagos]
 
 /** Datasets que hay que pedir: nunca sincronizados o con el último sync exitoso hace más de `minutos`. */
 export function datasetsViejos(metas: Array<{ nombre: string; meta: Pick<MetaDataset, "syncedAt"> | null }>, ahora: number, minutos = MINUTOS_REFRESCO): string[] {

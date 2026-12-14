@@ -98,17 +98,21 @@ export function Inicio() {
         <FranjaActualizacion />
         <AvisoPermisoAvisos />
         <section>
-          <h2 className="mb-3 text-lg font-bold text-gray-700">Viaje Activo</h2>
           {cargando ? null : me?.viaje_activo ? (
             <TarjetaActivo v={me.viaje_activo} />
           ) : (
             <div className="rounded-2xl border border-gray-200 bg-white p-6 text-center shadow-sm">
               <p className="mb-3 text-4xl">🚛</p>
-              <p className="text-lg text-gray-500">{me ? "No tenés un viaje asignado hoy." : "Todavía no se descargaron tus datos."}</p>
-              <p className="mt-1 text-sm text-gray-400">{me ? "Consultá con administración." : "Conectate a internet una vez."}</p>
+              <p className="text-lg text-gray-500">{me ? "No tenés un viaje en curso." : "Todavía no se descargaron tus datos."}</p>
+              {!me && <p className="mt-1 text-sm text-gray-400">Conectate a internet una vez.</p>}
             </div>
           )}
         </section>
+
+        <div className="grid grid-cols-2 gap-3">
+          <button onClick={() => navigate("/viajes")} className="flex min-h-32 flex-col items-center justify-center gap-2 rounded-2xl border border-gray-200 bg-white p-4 text-xl font-bold text-gray-900 shadow-sm active:bg-blue-50"><span className="text-4xl" aria-hidden>🗓️</span>Mis viajes</button>
+          <button onClick={() => navigate("/pagos")} className="flex min-h-32 flex-col items-center justify-center gap-2 rounded-2xl border border-gray-200 bg-white p-4 text-xl font-bold text-gray-900 shadow-sm active:bg-blue-50"><span className="text-4xl" aria-hidden>💵</span>Pagos</button>
+        </div>
 
         {viejosSinRendir.length > 0 && (
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -116,30 +120,6 @@ export function Inicio() {
             <p className="mt-0.5 text-xs">{viejosSinRendir.map((v) => `${v.nombre || "Viaje"} (${formatDateAR(v.fecha)})`).join(" · ")}. Avisá a oficina para que cierre la rendición.</p>
           </div>
         )}
-        {!!me?.historial?.length && (
-          <section>
-            <h2 className="mb-3 text-lg font-bold text-gray-700">Viajes Anteriores</h2>
-            <div className="space-y-3">
-              {me.historial.map((v) => (
-                <button key={v.id} onClick={() => navigate(`/viajes/${v.id}`)} className="w-full rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm active:bg-gray-50">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate font-bold text-gray-800">{v.nombre || "Viaje"}</p>
-                      <p className="mt-0.5 text-sm text-gray-400">{formatDateAR(v.fecha)}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className={`rounded-full px-3 py-1 text-xs font-bold ${v.estado === "completado" ? "bg-gray-100 text-gray-500" : "bg-amber-100 text-amber-700"}`}>
-                        {v.estado === "completado" ? "FINALIZADO" : "PENDIENTE RENDICIÓN"}
-                      </span>
-                      <span className="text-gray-400">›</span>
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
         <p className="pb-4 text-center text-xs text-gray-400">
           GM Chofer v{__APP_VERSION__} · {yo.email} · equipo {rt.deviceId.slice(0, 8)}
         </p>

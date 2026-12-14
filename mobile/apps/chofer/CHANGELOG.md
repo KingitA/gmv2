@@ -3,6 +3,10 @@
 Formato: una sección por versión publicada (la agrega `npm run build:apks` con el
 texto de `--notas`). Más nueva arriba.
 
+## v0.3.15 (versionCode 23) — 2026-12-14
+
+- Inicio nuevo con Mis viajes (calendario, próximos y anteriores) y Pagos: ingresar un pago fuera de un viaje, ver la cuenta del cliente. Una sola billetera: se rinde todo junto al cerrar el viaje o, sin viaje, desde la billetera
+
 ## v0.3.14 (versionCode 20) — 2026-11-20
 
 - Hacer sonar: el equipo se registra solo (reintenta) y suena con un sonido de alarma propio

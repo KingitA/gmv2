@@ -9,6 +9,8 @@
 //   chofer_billetera       = GET /api/chofer/billetera (fila única "billetera")
 //   chofer_clientes        todos los clientes activos con su saldo (cobro conjunto en la calle)
 //   chofer_articulos       catálogo vendible (delta: articulos), para buscar un artículo a devolver
+//   chofer_calendario      = GET /api/chofer/calendario: un renglón por viaje (Mis viajes)
+//   chofer_pagos           = GET /api/chofer/pagos: lo que cobró este chofer, con detalle (Pagos)
 //   chofer_catalogos       cuentas bancarias destino de transferencias
 //
 // Regla: donde la web ya tiene un GET con la forma correcta se ENVUELVE (cero
@@ -20,6 +22,9 @@ import { NUMERO_RESPALDO_DEVOLUCION } from "@/lib/cobranzas/respaldo-devolucion"
 import { getSaldosClientes } from "@/lib/cuenta-corriente/saldo"
 import { GET as viajeGET } from "@/app/api/chofer/viaje/[id]/route"
 import { GET as billeteraGET } from "@/app/api/chofer/billetera/route"
+import { GET as calendarioGET } from "@/app/api/chofer/calendario/route"
+import { GET as pagosGET } from "@/app/api/chofer/pagos/route"
+import { cargarMovimientosCliente } from "@/lib/cuenta-corriente/extracto-servidor"
 import { GET as cuentasGET } from "@/app/api/chofer/cuentas-bancarias/route"
 import { fetchAllRows } from "@/lib/supabase/fetch-all"
 import { cargarComprados } from "@/lib/vendedor/comprados"
@@ -27,11 +32,12 @@ import { condicionesDeCobro } from "./condiciones-chofer"
 import { movimientosDeComprobantes } from "./cuenta-comprobantes"
 import { contextoDevolucion } from "@/lib/cobranzas/origen-devolucion"
 import { HEADER_SIN_INICIAR, viajesDelChofer } from "@/lib/viajes/chofer"
-import { cargarClienteViaje, cargarCuentaCobro } from "@/lib/viajes/cliente-viaje"
+import { cargarClienteViaje, cargarCuentaCobro, comoUtc } from "@/lib/viajes/cliente-viaje"
 import type { FilaReplica } from "../contrato"
 import { llamarGET } from "../outbox/rutas"
 import type { CtxSync, DatasetDef } from "./motor"
 import { cargarArticulosVendedor, enParalelo } from "./vendedor"
+import { esUuid } from "../uuid"
 
 const ROLES = ["chofer"]
 
@@ -40,6 +46,14 @@ export const ESTADOS_OPERABLES = ["despachado", "en_curso", "en_rendicion"]
 
 /** Clave de la fila de chofer_viaje_clientes. */
 export const idClienteViaje = (viajeId: string, clienteId: string) => `${viajeId}:${clienteId}`
+
+/**
+ * "Viaje" de un cobro SIN viaje (app → Pagos → Ingresar pago): la ficha del cliente se arma igual que
+ * en un viaje, con la clave "suelto:<cliente>" (= SIN_VIAJE en mobile/apps/chofer/src/datasets.ts).
+ */
+export const SIN_VIAJE = "suelto"
+/** Ningún viaje tiene este id: la ficha sale sin pedidos, paradas ni devoluciones "de este viaje". */
+const VIAJE_NULO = "00000000-0000-0000-0000-000000000000"
 
 // ─── Identidad ───────────────────────────────────────────────────────────────
 
@@ -146,6 +160,47 @@ export async function filaClienteViaje(ctx: CtxSync, viajeId: string, clienteId:
   }
 }
 
+/** Ficha de un cliente fuera de un viaje: la del cobro + el resumen de cuenta (extracto del ERP). */
+export async function filaClienteSuelto(ctx: CtxSync, clienteId: string): Promise<FilaReplica> {
+  const [fila, { data: pagos, error }, movimientos] = await Promise.all([
+    filaClienteViaje(ctx, VIAJE_NULO, clienteId, "en_curso"),
+    ctx.supabase
+      .from("pagos_clientes")
+      .select("id, monto, estado, created_at, idempotency_key")
+      .is("viaje_id", null)
+      .eq("cliente_id", clienteId)
+      .eq("cobrador_tipo", "chofer")
+      .eq("creado_por", ctx.sesion.user.id)
+      .in("estado", ["pendiente_rendicion", "pendiente"]),
+    cargarMovimientosCliente(ctx.supabase, clienteId).catch((e) => {
+      console.error("[sync/chofer_viaje_clientes] movimientos:", e?.message || e)
+      return null
+    }),
+  ])
+  if (error) throw error
+  const propios = new Set((pagos || []).map((p: any) => p.id))
+  return {
+    ...fila,
+    id: idClienteViaje(SIN_VIAJE, clienteId),
+    viaje_id: SIN_VIAJE,
+    pagos_registrados: (pagos || []).map((p: any) => ({ ...p, created_at: comoUtc(p.created_at) })),
+    cobros_sin_confirmar: ((fila.cobros_sin_confirmar as Array<{ id: string }>) || []).filter((c) => !propios.has(c.id)),
+    // Los 200 más nuevos, con el saldo que arrastraban los anteriores
+    ...resumirMovimientos(movimientos),
+  }
+}
+
+const TOPE_MOVIMIENTOS = 200
+function resumirMovimientos(movs: Awaited<ReturnType<typeof cargarMovimientosCliente>> | null) {
+  if (!movs) return { movimientos: null, saldo_previo: 0 }
+  const orden = [...movs].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
+  const viejos = orden.slice(0, Math.max(0, orden.length - TOPE_MOVIMIENTOS))
+  return {
+    movimientos: orden.slice(viejos.length),
+    saldo_previo: Math.round(viejos.reduce((s, m) => s + Number(m.debe || 0) - Number(m.haber || 0), 0) * 100) / 100,
+  }
+}
+
 /**
  * Renglones de los pedidos que el chofer ve en el cobro (los saldados no se muestran): sin facturar o
  * con comprobantes pendientes. Los 10 más recientes, en UNA consulta.
@@ -237,7 +292,11 @@ const viajeClientes: DatasetDef = {
     const pares = (paradas || []) as Array<{ viaje_id: string; cliente_id: string }>
     return enParalelo(pares, 6, (p) => filaClienteViaje(ctx, p.viaje_id, p.cliente_id, estadoDe.get(p.viaje_id) || "en_curso"))
   },
-  async porIds(ctx, ids) {
+  async porIds(ctx, todos) {
+    const sueltos = todos.filter((id) => id.startsWith(`${SIN_VIAJE}:`)).map((id) => id.slice(SIN_VIAJE.length + 1)).filter(esUuid)
+    const ids = todos.filter((id) => !id.startsWith(`${SIN_VIAJE}:`))
+    const filasSueltas = await enParalelo(sueltos, 3, (id) => filaClienteSuelto(ctx, id))
+    if (!ids.length) return filasSueltas
     const operables = await viajesOperables(ctx)
     const estadoDe = new Map(operables.map((v) => [v.id, v.estado]))
     const pares = ids
@@ -246,7 +305,7 @@ const viajeClientes: DatasetDef = {
         return i > 0 ? { viaje_id: id.slice(0, i), cliente_id: id.slice(i + 1) } : null
       })
       .filter((p): p is { viaje_id: string; cliente_id: string } => !!p && estadoDe.has(p.viaje_id))
-    return enParalelo(pares, 6, (p) => filaClienteViaje(ctx, p.viaje_id, p.cliente_id, estadoDe.get(p.viaje_id)!))
+    return [...filasSueltas, ...(await enParalelo(pares, 6, (p) => filaClienteViaje(ctx, p.viaje_id, p.cliente_id, estadoDe.get(p.viaje_id)!)))]
   },
 }
 
@@ -262,6 +321,26 @@ const billetera: DatasetDef = {
   async cargar(ctx) {
     return [await filaBillletera(ctx)]
   },
+}
+
+// ─── Mis viajes (calendario) y Pagos ─────────────────────────────────────────
+
+const calendario: DatasetDef = {
+  nombre: "chofer_calendario",
+  roles: ROLES,
+  async cargar(ctx) {
+    return (await llamarGET(calendarioGET, ctx, "/api/chofer/calendario")).viajes
+  },
+}
+
+export async function filasPagosChofer(ctx: { request: Request }): Promise<FilaReplica[]> {
+  return (await llamarGET(pagosGET, ctx, "/api/chofer/pagos")).pagos
+}
+
+const pagos: DatasetDef = {
+  nombre: "chofer_pagos",
+  roles: ROLES,
+  cargar: (ctx) => filasPagosChofer(ctx),
 }
 
 // ─── Clientes (cobro conjunto: "Agregar cliente para cobrar") ────────────────
@@ -317,4 +396,4 @@ const catalogos: DatasetDef = {
   },
 }
 
-export const DATASETS_CHOFER: DatasetDef[] = [me, viajes, viajeClientes, billetera, clientes, articulos, catalogos]
+export const DATASETS_CHOFER: DatasetDef[] = [me, viajes, viajeClientes, billetera, calendario, pagos, clientes, articulos, catalogos]

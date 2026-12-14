@@ -1946,6 +1946,14 @@ Detalle en `docs/PENDIENTES-APPS-SALIDA.md`, sección "Segunda prueba integral (
 - Teclado: lo maneja el core (`instalarTeclado`, `--gm-teclado`); la app no tiene arreglos propios
   aparte de "Enter cierra el teclado" (`useEnterCierraTeclado`), que el core no hace.
 
+### v0.3.15 (14/12/2026): inicio nuevo, Mis viajes y Pagos fuera de un viaje (pedido de Juan)
+- **Inicio:** arriba el viaje en curso o despachado; abajo dos botones, **Mis viajes** y **Pagos**. El historial del inicio pasó al calendario.
+- **Mis viajes** (`/viajes`): calendario con los viajes del chofer (titular o acompañante; último año y programados), dataset `chofer_calendario`. Próximo ⇒ clientes con el estado de cada pedido o "Sin pedidos cargados"; anterior ⇒ entregado, devuelto, cobrado y rendición. Solo consulta (`ViajeConsulta.tsx`); el detalle se baja al entrar (`chofer_viajes` por id) y necesita señal esa vez.
+- **Pagos** (`/pagos`): lo cobrado por el chofer, en un viaje o fuera (`chofer_pagos`, últimos 200), con detalle. **Ingresar pago** ⇒ cliente ⇒ resumen de cuenta ⇒ la MISMA pantalla `Cobrar`.
+- **Cobro sin viaje:** `viaje_id = "suelto"` (`SIN_VIAJE`) en `viaje.cobrar` / `viaje.cobro_anular` ⇒ `POST /api/chofer/cobro` y `DELETE /api/chofer/cobro/[pagoId]`; la lógica es una sola, `lib/viajes/cobro-chofer.ts`. El pago queda con `viaje_id` null, `cobrador_tipo` chofer y `creado_por` quien cobró. Ficha: `chofer_viaje_clientes` con id `suelto:<cliente>` + `movimientos` (extracto).
+- **Una sola billetera, se rinde todo junto** (regla de Juan, 14/12): con viaje en curso, al cerrarlo entra también lo físico cobrado desde Pagos (`viaje.finalizar` con `incluye_sueltos: true`; sin la marca —web o app vieja— lo suelto queda en la billetera). Sin viaje en curso, Billetera ⇒ "Rendir" (`pagos.rendir` ⇒ `POST /api/chofer/rendir`). Transferencia y echeq nunca entran: van a /caja para confirmar.
+- Sin migraciones. **El servidor tiene que estar publicado antes que la APK** (datasets y rutas nuevos).
+
 ### v0.3.12 (19/11/2026): condiciones de pago, fase 4 (freno de anticipado y vencimientos)
 
 - **Anticipado sin cobro** (`anticipado_sin_cobro` de la hoja): la parada muestra "Este cliente paga por ANTICIPADO:
@@ -2069,9 +2077,12 @@ confirmación** (`useBloqueoSalida` = `useBlocker` de react-router: bloquea tamb
 |---|---|---|
 | Inicio | `/` | **minimiza** (proceso y outbox vivos). No existe ruta del ERP |
 | Cerrar sesión (hoja) | `/?ver=salir` | cierra la hoja |
-| Billetera | `/billetera` (`?tab=` replace) | pantalla anterior |
+| Mis viajes | `/viajes` (`?mes=` `?dia=` replace) | Inicio |
+| Pagos · detalle | `/pagos` · `/pagos/:pagoId` (`?ver=anular`) | Inicio · Pagos |
+| Ingresar pago · cuenta · cobrar | `/pagos/nuevo` (`?q=` replace) · `/pagos/nuevo/:cid` · `…/cobrar` | Pagos · buscador · cuenta |
+| Billetera | `/billetera` (`?tab=` replace; `?ver=rendir` hoja) | pantalla anterior |
 | Cargar un gasto (hoja) | `/billetera?ver=gasto` · `/viajes/:id?ver=gasto` | cierra la hoja |
-| Viaje (hoja de ruta) | `/viajes/:id` | Inicio |
+| Viaje (hoja de ruta, próximo o anterior) | `/viajes/:id` | pantalla anterior (Inicio o Mis viajes) |
 | Resultado de parada (hoja) | `?ver=parada:<paradaId>` | cierra la hoja |
 | Reabrir parada (confirmación) | `?ver=reabrir:<paradaId>` | cierra la hoja |
 | Rendir viaje (hoja) | `?ver=rendir` | cierra la hoja · Rendir ⇒ **Inicio (replace)** |

@@ -1,5 +1,5 @@
 import type { DefDataset } from "@gm/core"
-import type { ContextoDevolucion, OrigenDevolucion } from "@gm/vendedor"
+import type { ContextoDevolucion, MovimientoCC, OrigenDevolucion } from "@gm/vendedor"
 
 // Datasets que replica la app Chofer (servidor: lib/mobile/sync/chofer.ts). MOBILE.md → "Chofer".
 //
@@ -11,6 +11,10 @@ export const DS = {
   viajes: "chofer_viajes",
   clientesViaje: "chofer_viaje_clientes",
   billetera: "chofer_billetera",
+  /** Mis viajes: un renglón por viaje (programados, en curso y del último año) */
+  calendario: "chofer_calendario",
+  /** Pagos: lo que cobró este chofer, en un viaje o fuera, con su detalle */
+  pagos: "chofer_pagos",
   catalogos: "chofer_catalogos",
   clientes: "chofer_clientes",
   articulos: "chofer_articulos",
@@ -22,6 +26,8 @@ export const DATASETS: DefDataset[] = [
   { nombre: DS.viajes, prioridad: 2, cadaMs: 5 * MIN },
   { nombre: DS.clientesViaje, prioridad: 3, cadaMs: 10 * MIN },
   { nombre: DS.billetera, prioridad: 4, cadaMs: 10 * MIN },
+  { nombre: DS.calendario, prioridad: 5, cadaMs: 30 * MIN },
+  { nombre: DS.pagos, prioridad: 5, cadaMs: 15 * MIN },
   { nombre: DS.catalogos, prioridad: 5, cadaMs: 60 * MIN },
   { nombre: DS.clientes, prioridad: 6, cadaMs: 30 * MIN },
   { nombre: DS.articulos, prioridad: 7, cadaMs: 60 * MIN },
@@ -29,6 +35,9 @@ export const DATASETS: DefDataset[] = [
 
 /** Clave de la fila de chofer_viaje_clientes (= lib/mobile/sync/chofer.ts). */
 export const idClienteViaje = (viajeId: string, clienteId: string) => `${viajeId}:${clienteId}`
+
+/** "Viaje" de un cobro hecho FUERA de un viaje (= SIN_VIAJE en lib/mobile/sync/chofer.ts). */
+export const SIN_VIAJE = "suelto"
 
 /** Estados en los que el chofer todavía puede cobrar / corregir cobros. */
 export const ESTADOS_COBRABLES = ["despachado", "en_curso", "en_rendicion"]
@@ -152,6 +161,38 @@ export interface ViajeDetalle {
   paradas: ParadaHoja[]
   dinero: DineroHoja | null
   tripulacion: Array<{ usuario_id: string; nombre: string; rol: string }>
+  /** Todos los pedidos cargados, tengan o no parada armada (viajes próximos). Ausente = réplica vieja */
+  pedidos?: Array<{ id: string; numero: string; estado: string; cliente_id: string; cliente_nombre: string; direccion: string; localidad: string; bultos: number; total_pedido: number }>
+  /** Lo que devolvieron los clientes en el viaje. Ausente = réplica vieja */
+  devoluciones?: Array<{ id: string; cliente_id: string; numero_devolucion: string; estado: string; monto_total: number; devoluciones_detalle?: Array<{ cantidad: number; estado_renglon?: string | null; articulos?: { sku: string | null; descripcion: string | null } | null }> | null }>
+  /** Cómo se rindió. Ausente = réplica vieja */
+  rendiciones?: Array<{ id: string; estado: string; efectivo_declarado: number; efectivo_registrado: number; diferencia: number; created_at: string; confirmado_at: string | null; /** Cobrado fuera del viaje que se rindió junto */ sueltos?: number }>
+}
+
+// ─── Mis viajes (= GET /api/chofer/calendario) ───────────────────────────────
+
+export interface ViajeCalendario { id: string; nombre: string | null; fecha: string; fecha_fin: string; estado: string; zonas: string[]; es_titular: boolean; clientes: number }
+
+// ─── Pagos (= GET /api/chofer/pagos) ─────────────────────────────────────────
+
+export type SituacionPago = "en_mano" | "en_rendicion" | "confirmado" | "a_confirmar" | "rechazado" | "sin_enviar" | "no_registrado"
+export interface PagoChofer {
+  id: string
+  cliente_id: string
+  cliente: string
+  /** null = cobrado fuera de un viaje */
+  viaje_id: string | null
+  viaje: string
+  fecha: string
+  monto: number
+  situacion: SituacionPago
+  contado_10: boolean
+  metodos: Array<{ tipo: string; monto: number; detalle: string }>
+  imputaciones: Array<{ comprobante: string; monto: number }>
+  a_cuenta: number
+  idempotency_key?: string | null
+  /** Todavía en este equipo (sin enviar) o rechazado por el servidor */
+  local?: { opKey: string; error: string | null }
 }
 
 // ─── Ficha del cliente en el viaje (= lib/viajes/cliente-viaje.ts + cobro + comprados) ─
@@ -273,6 +314,10 @@ export interface ClienteViajeRow {
   cuenta_comprobantes?: Record<string, MovimientoComprobante[]> | null
   /** Condiciones de pago (19/11): texto del cliente y de cada pedido, condición y vencimiento de cada comprobante. Ausente = réplica vieja */
   condiciones?: CondicionesCobro | null
+  /** Solo en la ficha de un cobro sin viaje: extracto del ERP (los últimos movimientos). null = no se pudo leer */
+  movimientos?: MovimientoCC[] | null
+  /** Saldo que arrastraban los movimientos que no vinieron */
+  saldo_previo?: number
 }
 export interface CondicionesCobro {
   cliente: string
@@ -284,7 +329,7 @@ export interface ComprobanteRef { id: string; tipo_comprobante: string; numero_c
 
 // ─── Billetera (= GET /api/chofer/billetera) ─────────────────────────────────
 
-export interface CobroBilletera { id: string; fecha: string; cliente: string; viaje: string; monto: number; metodos: string[]; estado: "en_mano" | "en_rendicion" | "rendido" | "sin_enviar" | "rechazado"; error?: string | null; idempotency_key?: string | null }
+export interface CobroBilletera { id: string; fecha: string; cliente: string; viaje: string; monto: number; metodos: string[]; /** Cobrado fuera de un viaje */ sin_viaje?: boolean; estado: "en_mano" | "en_rendicion" | "rendido" | "sin_enviar" | "rechazado"; error?: string | null; idempotency_key?: string | null }
 /** Cuenta personal del chofer (= su cuenta de cliente; cuentas corrientes etapa 3). null = la oficina no la vinculó. */
 export interface CuentaPersonalChofer { cliente_id: string; saldo_real: number; saldo_proyectado: number; a_favor: number; comisiones_ganadas: number; retiros: number }
 export interface GastoBilletera { id: string; viaje: string; categoria: string; monto: number; estado: string; observaciones: string | null; created_at: string; local?: boolean; motivo_rechazo?: string | null }
@@ -294,6 +339,8 @@ export interface BilleteraData {
   efectivo: number
   desglose: { cobros_efectivo: number; fondo_viaje: number; gastos: number; cheques_monto: number; transferencias: number; en_rendicion: number }
   cheques_cantidad: number
+  /** Lo que tiene en mano y NO es de un viaje: se rinde al cerrar el viaje en curso o, sin viaje, con "pagos.rendir". Ausente = réplica vieja */
+  sin_viaje?: { pagos: number; efectivo: number; cheques_cantidad: number; cheques_monto: number }
   /** > 0 a favor del chofer, < 0 debe (sale de la cuenta personal si está vinculada) */
   saldo_cuenta_corriente: number
   cuenta_personal?: CuentaPersonalChofer | null
@@ -409,7 +456,10 @@ export interface OpDevolucion {
 }
 export interface OpParada { viaje_id: string; parada_id: string; cliente_id: string; estado: string; bultos_entregados?: number; motivo_no_entrega?: string; motivo_no_cobro?: string }
 export interface OpGasto { viaje_id: string | null; viaje_nombre?: string; categoria: string; monto: number; observaciones: string | null; foto_url: string | null }
-export interface OpFinalizar { viaje_id: string; efectivo_declarado: number; observaciones?: string | null }
+/** incluye_sueltos: efectivo_declarado ya suma lo cobrado fuera del viaje (billetera única: se rinde todo junto) */
+export interface OpFinalizar { viaje_id: string; efectivo_declarado: number; observaciones?: string | null; incluye_sueltos?: boolean }
+/** Rendir la billetera sin un viaje en curso */
+export interface OpRendirSueltos { efectivo_declarado: number; observaciones?: string | null }
 export interface OpIniciar { viaje_id: string }
 
 export const MOTIVOS_DEVOLUCION = ["diferencia_precios", "rotura", "vencido", "no_pedido", "otro"]

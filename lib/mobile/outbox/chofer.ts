@@ -13,6 +13,9 @@
 
 import { POST as cobroPOST } from "@/app/api/chofer/viaje/[id]/cobro/route"
 import { DELETE as cobroDELETE } from "@/app/api/chofer/viaje/[id]/cobro/[pagoId]/route"
+import { POST as cobroSinViajePOST } from "@/app/api/chofer/cobro/route"
+import { DELETE as cobroSinViajeDELETE } from "@/app/api/chofer/cobro/[pagoId]/route"
+import { POST as rendirPOST } from "@/app/api/chofer/rendir/route"
 import { POST as devolucionPOST } from "@/app/api/chofer/viaje/[id]/devolucion/route"
 import { PATCH as paradaPATCH } from "@/app/api/chofer/viaje/[id]/parada/route"
 import { POST as finalizarPOST } from "@/app/api/chofer/viaje/[id]/finalizar/route"
@@ -21,7 +24,7 @@ import { GET as meGET } from "@/app/api/chofer/me/route"
 import { subirFotosPendientes } from "@/lib/cobranzas/fotos"
 import { esTripulante, iniciarViajeSiDespachado } from "@/lib/viajes/chofer"
 import type { FilaReplica } from "../contrato"
-import { cargarViajeChofer, CLIENTE_COLS, filaBillletera, filaClienteViaje, filasClientesCatalogo } from "../sync/chofer"
+import { cargarViajeChofer, CLIENTE_COLS, filaBillletera, filaClienteSuelto, filaClienteViaje, filasClientesCatalogo, filasPagosChofer, SIN_VIAJE } from "../sync/chofer"
 import { esUuid } from "../uuid"
 import { llamarGET, llamarRuta } from "./rutas"
 import { RechazoNegocio, type CtxOutbox, type HandlerDef } from "./tipos"
@@ -49,6 +52,11 @@ async function parcheViaje(ctx: CtxOutbox, viajeId: string): Promise<ParcheRepli
 }
 
 async function parcheClientes(ctx: CtxOutbox, viajeId: string, clienteIds: string[]): Promise<ParcheReplica> {
+  if (viajeId === SIN_VIAJE) {
+    const upserts: FilaReplica[] = []
+    for (const id of [...new Set(clienteIds)]) upserts.push(await filaClienteSuelto(ctx, id))
+    return { dataset: "chofer_viaje_clientes", upserts, deletes: [] }
+  }
   const { data: v } = await ctx.supabase.from("viajes").select("estado").eq("id", viajeId).maybeSingle()
   // Solo los clientes que son parada del viaje tienen fila en el equipo
   const { data: paradas } = await ctx.supabase.from("viajes_paradas").select("cliente_id").eq("viaje_id", viajeId).in("cliente_id", clienteIds)
@@ -68,6 +76,11 @@ async function parcheClientesCatalogo(ctx: CtxOutbox, clienteIds: string[]): Pro
 
 async function parcheBilletera(ctx: CtxOutbox): Promise<ParcheReplica> {
   return { dataset: "chofer_billetera", upserts: [await filaBillletera(ctx)], deletes: [] }
+}
+
+/** La lista de "Pagos" (últimos 200): no trae `deletes`, así que el cobro anulado se quita aparte. */
+async function parchePagos(ctx: CtxOutbox, quitar: string[] = []): Promise<ParcheReplica> {
+  return { dataset: "chofer_pagos", upserts: await filasPagosChofer(ctx), deletes: quitar }
 }
 
 async function parcheMe(ctx: CtxOutbox): Promise<ParcheReplica> {
@@ -113,44 +126,49 @@ const viajeParada: HandlerDef<{ viaje_id: string; parada_id: string; estado: str
   },
 }
 
-/** Payload = body de POST /api/chofer/viaje/[id]/cobro (+ fotos_pendientes). La clave de idempotencia es la de la operación. */
+/** viaje_id = SIN_VIAJE: cobro fuera de un viaje (14/12/2026). */
+const esViajeOSuelto = (id: unknown) => id === SIN_VIAJE || esUuid(id)
+
+/** Payload = body de POST /api/chofer/viaje/[id]/cobro, o de /api/chofer/cobro sin viaje (+ fotos_pendientes). La clave de idempotencia es la de la operación. */
 const viajeCobrar: HandlerDef<Record<string, any>> = {
   tipo: "viaje.cobrar",
   roles: ROLES,
   validar: (p) =>
-    esUuid(p?.viaje_id) && esUuid(p?.cliente_id) && Number(p?.monto_total) > 0 && Array.isArray(p?.metodos) && p.metodos.length ? null : "Cobro incompleto",
+    esViajeOSuelto(p?.viaje_id) && esUuid(p?.cliente_id) && Number(p?.monto_total) > 0 && Array.isArray(p?.metodos) && p.metodos.length ? null : "Cobro incompleto",
   async aplicar(ctx, m) {
     // Fotos capturadas SIN señal: viajan en base64 dentro del cobro (fotos_pendientes) y
     // se suben acá, antes de registrar, para que queden en pago_comprobantes como las demás.
     const { viaje_id, fotos_pendientes, cliente_nombre: _n, ...resto } = m.payload
     const subidas = await subirFotosPendientes(ctx.admin, fotos_pendientes)
     const comprobante_urls = [...(Array.isArray(resto.comprobante_urls) ? resto.comprobante_urls : []), ...subidas.map((f) => ({ url: f.url, nombre: f.nombre }))]
-    const r = await llamarRuta(cobroPOST, ctx, {
-      ruta: `/api/chofer/viaje/${viaje_id}/cobro`,
-      method: "POST",
-      params: { id: viaje_id },
-      body: { ...resto, comprobante_urls, idempotency_key: m.idempotency_key },
-    })
+    const suelto = viaje_id === SIN_VIAJE
+    const body = { ...resto, comprobante_urls, idempotency_key: m.idempotency_key }
+    const r = suelto
+      ? await llamarRuta(cobroSinViajePOST, ctx, { ruta: "/api/chofer/cobro", method: "POST", body })
+      : await llamarRuta(cobroPOST, ctx, { ruta: `/api/chofer/viaje/${viaje_id}/cobro`, method: "POST", params: { id: viaje_id }, body })
     const clienteIds = [resto.cliente_id, ...((resto.cobros_extra as any[]) || []).map((c) => c?.cliente_id), ...((resto.clientes_extra as any[]) || []).map((c) => c?.cliente_id)].filter(esUuid)
-    return { ...r, replica: await parches(() => parcheViaje(ctx, viaje_id), () => parcheClientes(ctx, viaje_id, clienteIds), () => parcheClientesCatalogo(ctx, clienteIds), () => parcheBilletera(ctx)) }
+    return { ...r, replica: await parches(...(suelto ? [] : [() => parcheViaje(ctx, viaje_id)]), () => parcheClientes(ctx, viaje_id, clienteIds), () => parcheClientesCatalogo(ctx, clienteIds), () => parcheBilletera(ctx), () => parchePagos(ctx)) }
   },
 }
 
 const viajeCobroAnular: HandlerDef<{ viaje_id: string; pago_id: string; cliente_id: string }> = {
   tipo: "viaje.cobro_anular",
   roles: ROLES,
-  validar: (p) => (esUuid(p?.viaje_id) && esUuid(p?.pago_id) && esUuid(p?.cliente_id) ? null : "Cobro inválido"),
+  validar: (p) => (esViajeOSuelto(p?.viaje_id) && esUuid(p?.pago_id) && esUuid(p?.cliente_id) ? null : "Cobro inválido"),
   async aplicar(ctx, m) {
     const { viaje_id, pago_id, cliente_id } = m.payload
+    const suelto = viaje_id === SIN_VIAJE
     const { data: pago } = await ctx.supabase.from("pagos_clientes").select("id, estado").eq("id", pago_id).maybeSingle()
     // Ya anulado (reintento tras un corte): éxito, no un rechazo
     // R4: la respuesta trae parada_reabierta + mensaje si la parada bloqueada volvió a pendiente;
     // 422 PARADA_BLOQUEADA_ENTREGADA (viaje terminado) llega como rechazo, sin reintento.
     let r: any = null
     if (pago && pago.estado !== "anulado") {
-      r = await llamarRuta(cobroDELETE, ctx, { ruta: `/api/chofer/viaje/${viaje_id}/cobro/${pago_id}`, method: "DELETE", params: { id: viaje_id, pagoId: pago_id } })
+      r = suelto
+        ? await llamarRuta(cobroSinViajeDELETE, ctx, { ruta: `/api/chofer/cobro/${pago_id}`, method: "DELETE", params: { pagoId: pago_id } })
+        : await llamarRuta(cobroDELETE, ctx, { ruta: `/api/chofer/viaje/${viaje_id}/cobro/${pago_id}`, method: "DELETE", params: { id: viaje_id, pagoId: pago_id } })
     }
-    return { ...(r?.parada_reabierta ? { parada_reabierta: true, mensaje: r.mensaje } : {}), replica: await parches(() => parcheViaje(ctx, viaje_id), () => parcheClientes(ctx, viaje_id, [cliente_id]), () => parcheClientesCatalogo(ctx, [cliente_id]), () => parcheBilletera(ctx)) }
+    return { ...(r?.parada_reabierta ? { parada_reabierta: true, mensaje: r.mensaje } : {}), replica: await parches(...(suelto ? [] : [() => parcheViaje(ctx, viaje_id)]), () => parcheClientes(ctx, viaje_id, [cliente_id]), () => parcheClientesCatalogo(ctx, [cliente_id]), () => parcheBilletera(ctx), () => parchePagos(ctx, [pago_id])) }
   },
 }
 
@@ -213,8 +231,39 @@ const viajeFinalizar: HandlerDef<{ viaje_id: string; efectivo_declarado?: number
     let r: any
     if (v.estado === "en_rendicion" || v.estado === "completado") r = { success: true, estado: v.estado, dedup: true, mensaje: "El viaje ya estaba rendido." }
     else r = await llamarRuta(finalizarPOST, ctx, { ruta: `/api/chofer/viaje/${viaje_id}/finalizar`, method: "POST", params: { id: viaje_id }, body })
-    return { ...r, replica: await parches(() => parcheViaje(ctx, viaje_id), () => parcheBilletera(ctx), () => parcheMe(ctx)) }
+    return { ...r, replica: await parches(() => parcheViaje(ctx, viaje_id), () => parcheBilletera(ctx), () => parcheMe(ctx), () => parchePagos(ctx)) }
   },
 }
 
-export const HANDLERS_CHOFER: HandlerDef[] = [viajeIniciar, viajeParada, viajeCobrar, viajeCobroAnular, viajeDevolucion, viajeGasto, viajeFinalizar]
+/**
+ * Rendir la plata cobrada SIN viaje. La route rinde todo lo suelto sin declarar: si un corte dejó la
+ * rendición hecha y la operación se repite, no queda nada para declarar y la que ya está abierta
+ * (creada después de que el chofer tocó "Rendir") es la de esta operación.
+ */
+const pagosRendir: HandlerDef<{ efectivo_declarado?: number; observaciones?: string | null }> = {
+  tipo: "pagos.rendir",
+  roles: ROLES,
+  validar: (p) => (p?.efectivo_declarado == null || Number(p.efectivo_declarado) >= 0 ? null : "Importe inválido"),
+  async aplicar(ctx, m) {
+    let r: any
+    try {
+      r = await llamarRuta(rendirPOST, ctx, { ruta: "/api/chofer/rendir", method: "POST", body: m.payload })
+    } catch (e) {
+      if (!(e instanceof RechazoNegocio)) throw e
+      const { data: previa } = await ctx.supabase
+        .from("rendiciones")
+        .select("id")
+        .eq("cobrador_id", ctx.sesion.user.id)
+        .is("viaje_id", null)
+        .eq("estado", "abierta")
+        // Una hora de margen: el reloj del teléfono puede estar corrido
+        .gte("created_at", new Date(Date.parse(m.capturado_at) - 3_600_000).toISOString())
+        .limit(1)
+      if (!previa?.length) throw e
+      r = { success: true, rendicion_id: previa[0].id, dedup: true }
+    }
+    return { ...r, replica: await parches(() => parcheBilletera(ctx), () => parchePagos(ctx)) }
+  },
+}
+
+export const HANDLERS_CHOFER: HandlerDef[] = [viajeIniciar, viajeParada, viajeCobrar, viajeCobroAnular, viajeDevolucion, viajeGasto, viajeFinalizar, pagosRendir]

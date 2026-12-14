@@ -13,8 +13,9 @@ import { redondear } from "@gm/formato"
 import { claveDelCliente, montoDelPrincipal, repartirMetodos } from "@gm/cobro/conjunto"
 import type {
   BilleteraData, ClienteViajeRow, DineroHoja, MetodoPayload, OpCobrar, OpCobroAnular, OpDevolucion, OpFinalizar, OpGasto, OpIniciar, OpParada,
-  PagoHoja, ParadaHoja, ViajeDetalle,
+  OpRendirSueltos, PagoChofer, PagoHoja, ParadaHoja, ViajeDetalle,
 } from "../datasets"
+import { SIN_VIAJE } from "../datasets"
 
 const r2 = (n: number) => redondear(n)
 const de = <P,>(ops: ItemOutbox[], tipo: string) => ops.filter((o) => o.tipo === tipo).map((o) => ({ op: o, p: o.payload as P }))
@@ -27,6 +28,9 @@ export const keyDeIdLocal = (id: string) => id.slice("local:".length)
 /** Lo que descuenta una devolución cargada acá: su valor con la regla única (lo manda la pantalla); el bruto solo si la operación es de una APK anterior. */
 const valorDevolucionLocal = (p: OpDevolucion) =>
   p.valor_estimado != null ? r2(Number(p.valor_estimado)) : r2(p.items.reduce((s, i) => s + Number(i.cantidad) * Number(i.precio_venta_original), 0))
+
+/** Cheque en papel (el echeq es digital, como la transferencia: no está en la mano ni se rinde). */
+const esPapel = (m: MetodoPayload) => m.tipo === "cheque" && m.color_cheque !== "ECHEQ" && !m.es_echeq
 
 const suma = (metodos: MetodoPayload[] | undefined, tipo?: string) =>
   r2((metodos || []).filter((m) => !tipo || m.tipo === tipo).reduce((s, m) => s + (Number(m.monto) || 0), 0))
@@ -373,8 +377,26 @@ export function clienteDesdeParada(viajeId: string, parada: ParadaHoja, viajeEst
 
 // ─── Billetera ───────────────────────────────────────────────────────────────
 
+/** La billetera con todo lo que había en mano camino a la oficina. */
+function todoRendido(b: BilleteraData): BilleteraData {
+  return {
+    ...b,
+    efectivo: 0,
+    desglose: { ...b.desglose, cobros_efectivo: 0, fondo_viaje: 0, gastos: 0, cheques_monto: 0, en_rendicion: r2(b.desglose.en_rendicion + b.desglose.cobros_efectivo + b.desglose.cheques_monto) },
+    cheques_cantidad: 0,
+    sin_viaje: { pagos: 0, efectivo: 0, cheques_cantidad: 0, cheques_monto: 0 },
+    cobros: b.cobros.map((c) => (c.estado === "en_mano" ? { ...c, estado: "en_rendicion" as const } : c)),
+  }
+}
+
 export function billeteraVisible(b: BilleteraData, ops: ItemOutbox[]): BilleteraData {
+  // Cerró el viaje sin señal: se lleva TODO lo cobrado antes (billetera única); lo de después, en mano
+  const cierre = Math.max(-1, ...de<OpFinalizar>(vivas(ops), "viaje.finalizar").filter((x) => x.p.incluye_sueltos).map((x) => x.op.seq))
+  if (cierre >= 0) return billeteraVisible(todoRendido(billeteraVisible(b, ops.filter((o) => o.seq < cierre))), ops.filter((o) => o.seq > cierre))
   const out: BilleteraData = { ...b, desglose: { ...b.desglose }, cobros: [...b.cobros], gastos: [...b.gastos] }
+  const suelta = { pagos: 0, efectivo: 0, cheques_cantidad: 0, cheques_monto: 0, ...b.sin_viaje }
+  // Rendición de lo suelto hecha acá: se lleva lo cobrado ANTES (la cola sale en orden)
+  const rindio = Math.max(-1, ...de<OpRendirSueltos>(vivas(ops), "pagos.rendir").map((x) => x.op.seq))
   // Cobros: los vivos suman plata; los rechazados se listan (para que no pasen inadvertidos) sin sumar
   const clavesServidor = b.cobros.map((x) => x.idempotency_key)
   for (const { op, p } of de<OpCobrar>(ops, "viaje.cobrar")) {
@@ -383,12 +405,23 @@ export function billeteraVisible(b: BilleteraData, ops: ItemOutbox[]): Billetera
     // La PLATA se cuenta una vez por medio físico (un cheque repartido entre dos clientes es UN cheque)
     if (!rechazado) {
       for (const metodos of [p.metodos, ...(p.cobros_extra || []).map((x) => x.metodos)]) {
-        const ef = suma(metodos, "efectivo"), ch = suma(metodos, "cheque"), tr = suma(metodos, "transferencia")
+        const papel = metodos.filter(esPapel)
+        const ef = suma(metodos, "efectivo"), ch = suma(papel), tr = r2(suma(metodos) - ef - ch)
+        if (p.viaje_id === SIN_VIAJE) {
+          if (op.seq < rindio) { // ya la rindió: va camino a la oficina
+            out.desglose.en_rendicion = r2(out.desglose.en_rendicion + ef + ch)
+            continue
+          }
+          if (ef + ch > 0.005) suelta.pagos++
+          suelta.efectivo = r2(suelta.efectivo + ef)
+          suelta.cheques_monto = r2(suelta.cheques_monto + ch)
+          suelta.cheques_cantidad += papel.length
+        }
         out.efectivo = r2(out.efectivo + ef)
         out.desglose.cobros_efectivo = r2(out.desglose.cobros_efectivo + ef)
         out.desglose.cheques_monto = r2(out.desglose.cheques_monto + ch)
         out.desglose.transferencias = r2(out.desglose.transferencias + tr)
-        out.cheques_cantidad += metodos.filter((m) => m.tipo === "cheque").length
+        out.cheques_cantidad += papel.length
       }
     }
     // La LISTA muestra un renglón por cliente, con su parte (cobro conjunto) o su monto (legado)
@@ -403,6 +436,7 @@ export function billeteraVisible(b: BilleteraData, ops: ItemOutbox[]): Billetera
         fecha: op.capturadoAt,
         cliente: c.cliente_nombre,
         viaje: "",
+        sin_viaje: p.viaje_id === SIN_VIAJE,
         monto: suma(c.metodos),
         metodos: [...new Set(c.metodos.map((m) => (m.tipo === "cheque" ? `Cheque ${m.banco_emisor || ""} ${m.numero_cheque || ""}`.trim() : m.tipo === "transferencia" ? "Transferencia" : "Efectivo")))],
         estado: rechazado ? "rechazado" : "sin_enviar",
@@ -418,8 +452,29 @@ export function billeteraVisible(b: BilleteraData, ops: ItemOutbox[]): Billetera
     if (cobro.estado === "en_mano" && cobro.metodos.every((m) => m === "Efectivo")) {
       out.efectivo = r2(out.efectivo - cobro.monto)
       out.desglose.cobros_efectivo = r2(out.desglose.cobros_efectivo - cobro.monto)
+      if (cobro.sin_viaje) { suelta.efectivo = r2(suelta.efectivo - cobro.monto); suelta.pagos-- }
     }
   }
+  if (rindio >= 0 && b.sin_viaje) {
+    // Lo que ya estaba en el servidor: sale de la mano y queda "camino a oficina"
+    const del = { ...b.sin_viaje }
+    for (const c of b.cobros) {
+      if (!c.sin_viaje || c.estado !== "en_mano") continue
+      const enLista = out.cobros.findIndex((x) => x.id === c.id)
+      if (enLista < 0) del.efectivo = r2(del.efectivo - (c.metodos.every((m) => m === "Efectivo") ? c.monto : 0))
+      else out.cobros[enLista] = { ...c, estado: "en_rendicion" }
+    }
+    out.efectivo = r2(out.efectivo - del.efectivo)
+    out.desglose.cobros_efectivo = r2(out.desglose.cobros_efectivo - del.efectivo)
+    out.desglose.cheques_monto = r2(out.desglose.cheques_monto - del.cheques_monto)
+    out.cheques_cantidad -= del.cheques_cantidad
+    out.desglose.en_rendicion = r2(out.desglose.en_rendicion + del.efectivo + del.cheques_monto)
+    suelta.efectivo = r2(suelta.efectivo - del.efectivo)
+    suelta.cheques_monto = r2(suelta.cheques_monto - del.cheques_monto)
+    suelta.cheques_cantidad -= del.cheques_cantidad
+    suelta.pagos = de<OpCobrar>(vivas(ops), "viaje.cobrar").filter((x) => x.p.viaje_id === SIN_VIAJE && x.op.seq > rindio && !yaEnReplica(x.op, x.p, clavesServidor)).length
+  }
+  out.sin_viaje = suelta
   for (const { op, p } of de<OpGasto>(vivas(ops), "viaje.gasto")) {
     const monto = r2(Number(p.monto))
     out.efectivo = r2(out.efectivo - monto)
@@ -427,6 +482,58 @@ export function billeteraVisible(b: BilleteraData, ops: ItemOutbox[]): Billetera
     out.gastos.unshift({ id: idLocal(op.key), viaje: p.viaje_nombre || "", categoria: p.categoria, monto, estado: "declarado", observaciones: p.observaciones, created_at: op.capturadoAt, local: true })
   }
   return out
+}
+
+// ─── Pagos (lo que cobró el chofer) ─────────────────────────────────────────
+
+/** La lista de Pagos: la réplica + lo cobrado, anulado y rendido en este equipo que todavía no salió. */
+export function pagosVisibles(pagos: PagoChofer[], ops: ItemOutbox[], nombreViaje: (id: string) => string = () => ""): PagoChofer[] {
+  const viv = vivas(ops)
+  const anulados = new Set(de<OpCobroAnular>(viv, "viaje.cobro_anular").map((x) => x.p.pago_id))
+  const rindioSueltos = de<OpRendirSueltos>(viv, "pagos.rendir").length > 0 || de<OpFinalizar>(viv, "viaje.finalizar").some((x) => x.p.incluye_sueltos)
+  const rendidos = new Set(de<OpFinalizar>(viv, "viaje.finalizar").map((x) => x.p.viaje_id))
+  const servidor = pagos
+    .filter((p) => !anulados.has(p.id))
+    .map((p) => (p.situacion === "en_mano" && (p.viaje_id ? rendidos.has(p.viaje_id) : rindioSueltos) ? { ...p, situacion: "en_rendicion" as const } : p))
+  const claves = pagos.map((p) => p.idempotency_key)
+  const locales: PagoChofer[] = []
+  for (const { op, p } of de<OpCobrar>(ops, "viaje.cobrar")) {
+    if (yaEnReplica(op, p, claves)) continue
+    const nombreExtra = new Map((p.clientes_extra || []).map((x) => [x.cliente_id, x.cliente_nombre || "Cliente"]))
+    const suelto = p.viaje_id === SIN_VIAJE
+    for (const parte of partesDelCobro(p)) {
+      locales.push({
+        id: `${idLocal(op.key)}:${parte.cliente_id}`,
+        cliente_id: parte.cliente_id,
+        cliente: parte.principal ? p.cliente_nombre : nombreExtra.get(parte.cliente_id) || "Cliente",
+        viaje_id: suelto ? null : p.viaje_id,
+        viaje: suelto ? "" : nombreViaje(p.viaje_id),
+        fecha: op.capturadoAt,
+        monto: parte.monto,
+        situacion: op.estado === "rechazado" ? "no_registrado" : "sin_enviar",
+        contado_10: parte.principal && !!p.contado_general,
+        metodos: parte.metodos.map((m) => ({ tipo: m.tipo === "cheque" && !esPapel(m) ? "echeq" : m.tipo, monto: Number(m.monto) || 0, detalle: m.tipo === "cheque" ? [m.banco_emisor, m.numero_cheque].filter(Boolean).join(" · ") : m.numero_comprobante || "" })),
+        imputaciones: [],
+        a_cuenta: 0,
+        local: { opKey: op.key, error: op.estado === "rechazado" ? op.error : null },
+      })
+    }
+  }
+  return [...locales, ...servidor].sort((a, b) => b.fecha.localeCompare(a.fecha))
+}
+
+/** Ficha mínima de un cliente para cobrarle a cuenta sin señal fuera de un viaje (solo el catálogo). */
+export function clienteDesdeCatalogo(c: { id: string; nombre: string | null; razon_social: string | null; nombre_razon_social: string | null; direccion: string | null; cuit: string | null; saldo_actual: number; saldo_proyectado?: number }): ClienteViajeRow {
+  const saldo = c.saldo_proyectado ?? c.saldo_actual
+  return {
+    id: `${SIN_VIAJE}:${c.id}`, viaje_id: SIN_VIAJE, cliente_id: c.id,
+    cliente: { nombre: c.nombre || c.nombre_razon_social || c.razon_social, razon_social: c.nombre_razon_social || c.razon_social, direccion: c.direccion, telefono: null, cuit: c.cuit, condicion_pago: null },
+    pedido: null, comprobantes_pendientes: [], devoluciones: [], pagos_registrados: [],
+    resumen: { saldo_anterior: saldo, saldo_real: c.saldo_actual, saldo_proyectado: saldo, pendiente_verificacion: 0, total_pedido: 0, total_devuelto: 0, total_cobrado: 0, total_a_cobrar: saldo, ya_cobrado: false },
+    viaje_estado: "en_curso",
+    cobro: { comprobantes: [], pedidos: [], pedidos_facturados: [], dtos_hechos: [] },
+    comprados: [],
+  }
 }
 
 // ─── Descarga del viaje ──────────────────────────────────────────────────────

@@ -1,8 +1,10 @@
-import { useOverlay, useParamEstado } from "@gm/core"
-import { DS, type BilleteraData } from "../datasets"
-import { useBilletera, useMe, useRefrescarAlEntrar, useViaje } from "../datos/hooks"
+import { useEffect, useState } from "react"
+import { useOnline, useOverlay, useParamEstado } from "@gm/core"
+import { Hoja } from "@gm/core/ui"
+import { DS, type BilleteraData, type OpRendirSueltos } from "../datasets"
+import { useBilletera, useEncolar, useMe, useRefrescarAlEntrar, useViaje } from "../datos/hooks"
 import { transferenciasDelViaje } from "../datos/overlay"
-import { fechaHora, formatCurrency, formatResta, nombreGasto, Pantalla, SinDescargar, SinEnviar, useToast } from "../ui"
+import { Botones, fechaHora, formatCurrency, formatResta, MontoInput, nombreGasto, Pantalla, SinDescargar, SinEnviar, useToast } from "../ui"
 import { GastoHoja } from "./GastoHoja"
 
 // Billetera del chofer (= app/chofer/billetera/page.tsx): efectivo en mano (cobros sin
@@ -10,7 +12,9 @@ import { GastoHoja } from "./GastoHoja"
 // (chofer_billetera) MÁS lo cobrado y gastado en este equipo que todavía no salió, con su
 // marca: el chofer ve en todo momento cuánta plata registró, qué está pendiente de enviar
 // y qué ya confirmó el servidor. Es plata: cero ambigüedad.
-//   /billetera?tab=cobros|gastos (replace)  ·  ?ver=gasto (hoja, historial)
+//   /billetera?tab=cobros|gastos (replace)  ·  ?ver=gasto · ?ver=rendir (hojas, historial)
+// 14/12/2026: la billetera es UNA y se rinde todo junto. Con un viaje en curso, al cerrarlo; sin viaje,
+// desde acá (operación `pagos.rendir`).
 
 const ESTADO_COBRO: Record<string, { label: string; cls: string }> = {
   en_mano: { label: "EN MANO", cls: "bg-green-100 text-green-700" },
@@ -50,6 +54,53 @@ function CajaCuentaPersonal({ data }: { data: BilleteraData }) {
   )
 }
 
+/** Sin un viaje en curso: rendir lo que tiene encima. */
+function CajaRendir({ data, mostrar }: { data: BilleteraData; mostrar: (m: string, t?: "ok" | "err") => void }) {
+  const online = useOnline()
+  const encolar = useEncolar()
+  const rendir = useOverlay("rendir")
+  const [entrega, setEntrega] = useState(0)
+  const [ocupado, setOcupado] = useState(false)
+  const s = data.sin_viaje
+  const efectivo = s?.efectivo ?? 0
+  useEffect(() => { if (rendir.abierto) setEntrega(efectivo) }, [rendir.abierto, efectivo])
+  if (!s || s.pagos <= 0) return null
+  const cheques = s.cheques_cantidad > 0 ? `${s.cheques_cantidad} ${s.cheques_cantidad === 1 ? "cheque" : "cheques"} · ${formatCurrency(s.cheques_monto)}` : ""
+  const confirmar = async () => {
+    setOcupado(true)
+    try {
+      const p: OpRendirSueltos = { efectivo_declarado: Math.max(0, entrega) }
+      await encolar("pagos.rendir", p, `Rendir ${formatCurrency(s.efectivo + s.cheques_monto)} de la billetera`)
+      rendir.cerrar()
+      mostrar(online ? "Rendición enviada: oficina la confirma al recibir la plata." : "Rendición guardada en el equipo: se envía al volver la señal.")
+    } finally {
+      setOcupado(false)
+    }
+  }
+  return (
+    <div className="rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm">
+      <p className="text-sm text-gray-500">Para rendir</p>
+      <p className="text-2xl font-bold text-gray-900">{formatCurrency(s.efectivo)}</p>
+      {cheques && <p className="text-sm text-gray-600">🧾 {cheques}</p>}
+      <button onClick={rendir.abrir} className="mt-3 min-h-12 w-full rounded-xl bg-orange-500 text-lg font-bold text-white active:scale-95">Rendir</button>
+      <Hoja abierta={rendir.abierto} onCerrar={rendir.cerrar} titulo="Rendir">
+        <div className="space-y-4">
+          <div className="space-y-1 rounded-xl bg-gray-50 p-4 text-sm">
+            <p className="flex justify-between"><span>Efectivo cobrado</span><b>{formatCurrency(s.efectivo)}</b></p>
+            {cheques && <p className="flex justify-between"><span>Cheques que entregás</span><b>{cheques}</b></p>}
+          </div>
+          <div>
+            <p className="mb-1 text-sm font-bold text-gray-700">Efectivo que entregás en oficina</p>
+            <MontoInput valor={entrega} onCambio={setEntrega} className="min-h-12 w-full rounded-xl border-2 border-gray-200 px-4 py-3 text-xl font-bold" />
+            {Math.abs(entrega - s.efectivo) > 0.01 && <p className="mt-1 text-sm font-medium text-amber-700">{entrega < s.efectivo ? `Los ${formatCurrency(s.efectivo - entrega)} que no entregás quedan como deuda en tu cuenta.` : `Entregás ${formatCurrency(entrega - s.efectivo)} de más: quedan a tu favor en tu cuenta.`}</p>}
+          </div>
+          <Botones ocupado={ocupado} onCancelar={rendir.cerrar} onConfirmar={() => void confirmar()} texto="Rendir" naranja />
+        </div>
+      </Hoja>
+    </div>
+  )
+}
+
 export function Billetera() {
   const [tabParam, setTab] = useParamEstado("tab", "cobros")
   const tab = tabParam === "gastos" ? "gastos" : "cobros"
@@ -62,6 +113,8 @@ export function Billetera() {
   const viajeActivo = me?.viaje_activo ?? null
   // #35: las transferencias no son plata en mano ni se rinden; se ven aparte con su estado
   const { viaje: viajeVista } = useViaje(viajeActivo?.id)
+  // Solo el titular rinde el viaje; un acompañante rinde lo suyo desde acá
+  const seRindeConViaje = viajeVista?.viaje.estado === "en_curso" && viajeVista.viaje.es_titular
   const transferencias = viajeVista ? transferenciasDelViaje(viajeVista) : []
   const sinEnviar = data ? data.cobros.filter((c) => c.estado === "sin_enviar") : []
   const rechazados = data ? data.cobros.filter((c) => c.estado === "rechazado") : []
@@ -87,7 +140,7 @@ export function Billetera() {
         <div className="space-y-4 p-4">
           {/* ── 1. Plata del VIAJE (de la empresa, en tu mano): efectivo, fondos, gastos y cheques como cantidad ── */}
           <div className="rounded-2xl bg-blue-700 p-5 text-white">
-            <p className="text-sm text-blue-200">💵 Plata del viaje · efectivo en mano</p>
+            <p className="text-sm text-blue-200">💵 Plata de la empresa · efectivo en mano</p>
             <p className="text-4xl font-bold">{formatCurrency(data.efectivo)}</p>
             {(efectivoSinEnviar > 0 || gastosSinEnviar > 0) && (
               <p className="mt-1 text-xs text-amber-200">
@@ -103,8 +156,10 @@ export function Billetera() {
               <span className="rounded-full bg-blue-600 px-3 py-1">🧾 {data.cheques_cantidad} {data.cheques_cantidad === 1 ? "cheque" : "cheques"} en mano · {formatCurrency(data.desglose.cheques_monto)}</span>
               {data.desglose.en_rendicion > 0 && <span className="rounded-full bg-amber-500/80 px-3 py-1">📦 {formatCurrency(data.desglose.en_rendicion)} camino a oficina</span>}
             </div>
-            <p className="mt-2 text-xs text-blue-200">Es plata de la empresa: se rinde en oficina al cerrar el viaje.</p>
+            <p className="mt-2 text-xs text-blue-200">{seRindeConViaje ? "Se rinde todo junto al cerrar el viaje." : "Se rinde en oficina."} Las transferencias y los echeq los confirma oficina.</p>
           </div>
+
+          {!seRindeConViaje && <CajaRendir data={data} mostrar={mostrar} />}
 
           {/* ── 2. TU cuenta (personal): diferencias de rendición, mercadería que retiraste, pagos que hiciste ── */}
           <CajaCuentaPersonal data={data} />
@@ -142,7 +197,7 @@ export function Billetera() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold text-gray-800">{c.cliente}</p>
-                        <p className="text-xs text-gray-500">{c.metodos.join(" + ") || "Efectivo"}{c.viaje ? ` · ${c.viaje}` : ""}</p>
+                        <p className="text-xs text-gray-500">{c.metodos.join(" + ") || "Efectivo"}{c.sin_viaje ? " · Fuera de viaje" : c.viaje ? ` · ${c.viaje}` : ""}</p>
                         <p className="text-xs text-gray-400">{fechaHora(c.fecha)}</p>
                         {c.estado === "rechazado" && c.error && <p className="mt-1 text-xs font-medium text-red-700">{c.error}</p>}
                       </div>
