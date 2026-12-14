@@ -50,23 +50,61 @@ async function destinoDePago(id: string, token: string, usuarios: Map<string, st
   return apodo ? `${apodo} (usuario MP)` : null
 }
 
+type Dueno = { nombre: string; cuit: string | null }
+
+/**
+ * De quién es cada CBU: cuenta propia, proveedor (ficha), pagador de un cliente, o lo que escribió
+ * la oficina la última vez que registró un movimiento a esa misma cuenta.
+ */
+async function duenosDeCbu(db: SupabaseClient, cbus: string[]): Promise<Map<string, Dueno>> {
+  const por = new Map<string, Dueno>()
+  if (!cbus.length) return por
+  const [antes, pag, prov, propias] = await Promise.all([
+    db.from("banco_extractos_movimientos").select("contraparte_cbu, fecha, kardex_contable(concepto)")
+      .in("contraparte_cbu", cbus).not("kardex_id", "is", null).not("estado_matching", "in", "(PENDIENTE,SUGERIDO,IGNORADO)").order("fecha").limit(1000),
+    db.from("clientes_pagadores").select("cbu, pagador_nombre, pagador_cuit").in("cbu", cbus),
+    db.from("proveedores").select("cbu, nombre, cuit").in("cbu", cbus),
+    db.from("cuentas_bancarias").select("cbu, nombre").in("cbu", cbus),
+  ])
+  for (const r of [antes, pag, prov, propias]) if (r.error) console.warn("[bancos] MP: no se pudo buscar el CBU", r.error.message)
+  // El último gana: cuenta propia > proveedor > pagador de un cliente > lo registrado antes
+  for (const x of (antes.data ?? []) as Fila[]) {
+    const k = Array.isArray(x.kardex_contable) ? x.kardex_contable[0] : x.kardex_contable
+    const concepto = String(k?.concepto ?? "").trim()
+    if (concepto && !/^(cuenta |transferencia|banco)/i.test(concepto)) por.set(x.contraparte_cbu, { nombre: concepto.slice(0, 80), cuit: null })
+  }
+  for (const x of (pag.data ?? []) as Fila[]) if (x.pagador_nombre) por.set(x.cbu, { nombre: x.pagador_nombre, cuit: x.pagador_cuit ?? null })
+  for (const x of (prov.data ?? []) as Fila[]) por.set(x.cbu, { nombre: x.nombre, cuit: normalizarCuit(x.cuit) })
+  for (const x of (propias.data ?? []) as Fila[]) por.set(x.cbu, { nombre: `Cuenta propia ${x.nombre}`, cuit: null })
+  return por
+}
+
+/**
+ * Repasa los movimientos sin resolver que siguen como "Cuenta … terminada en …": si ahora se sabe
+ * de quién es el CBU (se cargó en el proveedor o se registró otro a la misma cuenta), pone el nombre.
+ */
+export async function repasarCuentas(db: SupabaseClient, cuentaId: string): Promise<number> {
+  const { data, error } = await db.from("banco_extractos_movimientos").select("id, contraparte_cbu")
+    .eq("cuenta_bancaria_id", cuentaId).in("estado_matching", ["PENDIENTE", "SUGERIDO"])
+    .not("contraparte_cbu", "is", null).like("contraparte_nombre", "Cuenta %terminada en %").limit(1000)
+  if (error) throw new Error(error.message)
+  const filas = (data ?? []) as Fila[]
+  const duenos = await duenosDeCbu(db, [...new Set(filas.map((f) => String(f.contraparte_cbu)))])
+  let n = 0
+  for (const [cbu, d] of duenos) {
+    const ids = filas.filter((f) => f.contraparte_cbu === cbu).map((f) => f.id)
+    const { error: e } = await db.from("banco_extractos_movimientos").update({ contraparte_nombre: d.nombre, ...(d.cuit ? { contraparte_cuit: d.cuit } : {}) }).in("id", ids)
+    if (e) console.warn("[bancos] MP: repaso de cuentas", e.message)
+    else n += ids.length
+  }
+  return n
+}
+
 /** Completa las contrapartes que el reporte solo trae como CBU, CUIT suelto o número de pago. */
 export async function completarNombresMP(db: SupabaseClient, token: string, lectura: Lectura): Promise<void> {
   const filas = lectura.filas
   const cbus = [...new Set(filas.map((f) => f.contraparte_cbu).filter((x): x is string => !!x))]
-  const porCbu = new Map<string, { nombre: string; cuit: string | null }>()
-  if (cbus.length) {
-    const [pag, prov, propias] = await Promise.all([
-      db.from("clientes_pagadores").select("cbu, pagador_nombre, pagador_cuit").in("cbu", cbus),
-      db.from("proveedores").select("cbu, nombre, cuit").in("cbu", cbus),
-      db.from("cuentas_bancarias").select("cbu, nombre").in("cbu", cbus),
-    ])
-    for (const r of [pag, prov, propias]) if (r.error) console.warn("[bancos] MP: no se pudo buscar el CBU", r.error.message)
-    // El último gana: cuenta propia > proveedor > pagador de un cliente
-    for (const x of (pag.data ?? []) as Fila[]) if (x.pagador_nombre) porCbu.set(x.cbu, { nombre: x.pagador_nombre, cuit: x.pagador_cuit ?? null })
-    for (const x of (prov.data ?? []) as Fila[]) porCbu.set(x.cbu, { nombre: x.nombre, cuit: normalizarCuit(x.cuit) })
-    for (const x of (propias.data ?? []) as Fila[]) porCbu.set(x.cbu, { nombre: `Cuenta propia ${x.nombre}`, cuit: null })
-  }
+  const porCbu = await duenosDeCbu(db, cbus)
   for (const f of filas) {
     if (!f.contraparte_cbu) continue
     const q = porCbu.get(f.contraparte_cbu)

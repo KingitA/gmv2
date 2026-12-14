@@ -10,7 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { ahoraISO, finDiaAR, hoyISO, sumarDiasISO } from "@/lib/formato"
 import { importarExtracto } from "@/lib/finanzas/extractos-import"
 import { fetchMovimientosMP, saldoMP } from "@/lib/finanzas/extracto-fuentes/mp"
-import { completarNombresMP } from "@/lib/finanzas/extracto-fuentes/mp-nombres"
+import { completarNombresMP, repasarCuentas } from "@/lib/finanzas/extracto-fuentes/mp-nombres"
 import { bajarReporteMP, leerReporteMP, pedirReporteMP, prepararReporteMP, ultimoReporteMP } from "@/lib/finanzas/extracto-fuentes/mp-reporte"
 import { faltaLaColumna } from "@/lib/utils/migracion-pendiente"
 import { aMovImport, bancoDeCuenta, prepararLote, type BancoLectura, type Lectura, type MovExistente, type ResultadoLote, type SaldoLeido } from "./lectura"
@@ -153,6 +153,7 @@ export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; de
         r = await procesarLote(db, { cuentaId: cuenta.id, lecturas: [lectura], guardar: true, usuarioId: o.usuarioId ?? null })
         // Un reporte pedido antes de agregar las columnas no trae nombres: no debe borrar los que hay
         if (csv.slice(0, 3000).includes("PAYER_NAME")) await completarContrapartes(db, cuenta.id, r.lote)
+        await repasarCuentas(db, cuenta.id).catch((e) => console.warn("[bancos] MP: repaso de cuentas", e))
         if (lectura.periodo_desde) await apagarPagosApiMP(db, cuenta.id, lectura.periodo_desde, lectura.periodo_hasta ?? hasta)
       }
     }
