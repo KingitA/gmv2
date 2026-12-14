@@ -10,7 +10,8 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { ahoraISO, finDiaAR, hoyISO, sumarDiasISO } from "@/lib/formato"
 import { importarExtracto } from "@/lib/finanzas/extractos-import"
 import { fetchMovimientosMP, saldoMP } from "@/lib/finanzas/extracto-fuentes/mp"
-import { bajarReporteMP, leerReporteMP, pedirReporteMP, ultimoReporteMP } from "@/lib/finanzas/extracto-fuentes/mp-reporte"
+import { completarNombresMP } from "@/lib/finanzas/extracto-fuentes/mp-nombres"
+import { bajarReporteMP, leerReporteMP, pedirReporteMP, prepararReporteMP, ultimoReporteMP } from "@/lib/finanzas/extracto-fuentes/mp-reporte"
 import { faltaLaColumna } from "@/lib/utils/migracion-pendiente"
 import { aMovImport, bancoDeCuenta, prepararLote, type BancoLectura, type Lectura, type MovExistente, type ResultadoLote, type SaldoLeido } from "./lectura"
 
@@ -136,6 +137,7 @@ export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; de
   const desde = o.desde ?? (await desdeMP(db, cuenta.id, hasta, o.dias ?? 7))
   const token = process.env.MP_ACCESS_TOKEN!
 
+  await prepararReporteMP(token).catch((e) => console.warn("[bancos] MP: columnas del reporte", e))
   let ultimo: Awaited<ReturnType<typeof ultimoReporteMP>> = null
   try { ultimo = await ultimoReporteMP(token) } catch (e) { console.error("[bancos] MP sin reportes, uso la API de pagos", e) }
   if (ultimo !== null || (await pedirReporteMP(token, desde)).ok) {
@@ -143,10 +145,14 @@ export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; de
     let reporte: string | null = null
     // Solo reportes recientes (de las últimas 48 h): uno viejo ya se importó.
     if (ultimo && Date.now() - Date.parse(ultimo.date_created) < 48 * 3600e3) {
-      const lectura = leerReporteMP(await bajarReporteMP(token, ultimo.file_name))
+      const csv = await bajarReporteMP(token, ultimo.file_name)
+      const lectura = leerReporteMP(csv)
       reporte = ultimo.file_name
       if (lectura.filas.length || lectura.saldo_final != null) {
+        await completarNombresMP(db, token, lectura).catch((e) => console.warn("[bancos] MP: nombres", e))
         r = await procesarLote(db, { cuentaId: cuenta.id, lecturas: [lectura], guardar: true, usuarioId: o.usuarioId ?? null })
+        // Un reporte pedido antes de agregar las columnas no trae nombres: no debe borrar los que hay
+        if (csv.slice(0, 3000).includes("PAYER_NAME")) await completarContrapartes(db, cuenta.id, r.lote)
         if (lectura.periodo_desde) await apagarPagosApiMP(db, cuenta.id, lectura.periodo_desde, lectura.periodo_hasta ?? hasta)
       }
     }
@@ -167,6 +173,32 @@ export async function leerMercadoPago(db: SupabaseClient, o: { dias?: number; de
   const saldo = await saldoMP().catch(() => null)
   if (saldo != null) await guardarSaldoBanco(db, { cuentaId: cuenta.id, saldo, al: ahoraISO(), fuente: "api_mp", usuarioId: o.usuarioId })
   return { conectado: true as const, cuenta: cuenta.nombre, desde, hasta, fuente_detalle, traidos: movimientos.length, importados: res?.importados ?? 0, duplicados: res?.duplicados ?? 0, matching: res?.matching ?? null, saldo }
+}
+
+/**
+ * Los movimientos que ya estaban reciben el nombre / CUIT / CBU que ahora sí se conoce (p. ej. se
+ * cargó el CBU del proveedor después). Solo los que nadie resolvió; no toca importes ni estados.
+ */
+async function completarContrapartes(db: SupabaseClient, cuentaId: string, lote: ResultadoLote) {
+  const porClave = new Map(lote.filas.filter((f) => !f.problema && f.clave).map((f) => [f.clave, f]))
+  const claves = [...porClave.keys()]
+  let cambiados = 0
+  for (let i = 0; i < claves.length; i += 80) {
+    const { data, error } = await db.from("banco_extractos_movimientos")
+      .select("id, referencia_externa, descripcion, concepto_banco, contraparte_nombre, contraparte_cuit, contraparte_cbu")
+      .eq("cuenta_bancaria_id", cuentaId).in("referencia_externa", claves.slice(i, i + 80)).in("estado_matching", ["PENDIENTE", "SUGERIDO"])
+    if (error) { console.warn("[bancos] MP: contrapartes", error.message); return }
+    const cambios = ((data ?? []) as Fila[]).flatMap((m) => {
+      const n = aMovImport(porClave.get(m.referencia_externa)!)
+      const nuevo = { descripcion: n.descripcion, concepto_banco: n.concepto_banco, contraparte_nombre: n.contraparte_nombre, contraparte_cuit: n.contraparte_cuit, contraparte_cbu: n.contraparte_cbu }
+      return (Object.keys(nuevo) as (keyof typeof nuevo)[]).some((k) => (m[k] ?? null) !== (nuevo[k] ?? null)) ? [{ id: m.id as string, nuevo }] : []
+    })
+    for (let j = 0; j < cambios.length; j += 10) {
+      const rs = await Promise.all(cambios.slice(j, j + 10).map((c) => db.from("banco_extractos_movimientos").update(c.nuevo).eq("id", c.id)))
+      for (const x of rs) { if (x.error) console.warn("[bancos] MP: contrapartes", x.error.message); else cambiados++ }
+    }
+  }
+  if (cambiados) console.log("[bancos] MP: contrapartes completadas", cambiados)
 }
 
 /**

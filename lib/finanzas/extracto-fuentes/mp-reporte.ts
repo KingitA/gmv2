@@ -9,12 +9,31 @@
  *   2. pide uno nuevo de los últimos días, que estará listo para la vuelta siguiente.
  */
 import type { Lectura, FilaLeida } from "@/lib/bancos/lectura/tipos"
+import { moneda, normalizarCuit } from "@/lib/formato"
 
 const API = "https://api.mercadopago.com"
 
 async function mp(path: string, token: string, init: RequestInit = {}) {
   const r = await fetch(`${API}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers ?? {}) }, cache: "no-store" })
   return r
+}
+
+/** Columnas que no vienen por defecto: quién paga y a qué cuenta salió la plata. */
+const COLUMNAS_EXTRA = ["PAYER_NAME", "PAYER_ID_TYPE", "PAYER_ID_NUMBER", "PAYOUT_BANK_ACCOUNT_NUMBER"]
+
+/** Se asegura de que el reporte de la cuenta traiga las columnas de la contraparte (no toca el resto). */
+export async function prepararReporteMP(token: string): Promise<void> {
+  const r = await mp("/v1/account/release_report/config", token)
+  if (!r.ok) return
+  const c = await r.json().catch(() => null)
+  const claves = ((c?.columns ?? []) as { key: string }[]).map((x) => x.key)
+  const faltan = COLUMNAS_EXTRA.filter((k) => !claves.includes(k))
+  if (!claves.length || !faltan.length) return
+  const g = await mp("/v1/account/release_report/config", token, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...c, columns: [...claves, ...faltan].map((key) => ({ key })) }),
+  })
+  if (!g.ok) console.warn("[bancos] MP: no se pudieron agregar las columnas del reporte", g.status)
 }
 
 /** Pide a MP que arme el reporte desde el día `desde` (ISO, día argentino) hasta ahora. */
@@ -64,8 +83,8 @@ function campos(linea: string, sep: string): string[] {
 }
 
 const NOMBRE: Record<string, (credito: boolean) => string> = {
-  payment: (c) => (c ? "Cobro" : "Pago"),
-  payout: () => "Transferencia / retiro",
+  payment: (c) => (c ? "Transferencia recibida" : "Pago con MercadoPago"),
+  payout: () => "Transferencia enviada",
   asset_management: (c) => (c ? "Rendimientos" : "Rendimientos (débito)"),
   refund: () => "Devolución",
   chargeback: () => "Contracargo",
@@ -88,6 +107,8 @@ export function leerReporteMP(csv: string): Lectura {
   const cab = campos(lineas[0], sep).map((c) => c.trim().toUpperCase())
   const i = (n: string) => cab.indexOf(n)
   const iF = i("DATE"), iS = i("SOURCE_ID"), iT = i("RECORD_TYPE"), iD = i("DESCRIPTION"), iC = i("NET_CREDIT_AMOUNT"), iDb = i("NET_DEBIT_AMOUNT")
+  const iB = i("GROSS_AMOUNT"), iPN = i("PAYER_NAME"), iPC = i("PAYER_ID_NUMBER"), iCta = i("PAYOUT_BANK_ACCOUNT_NUMBER"), iSub = i("SUB_UNIT"), iPos = i("POS_ID")
+  const dato = (c: string[], n: number) => (n < 0 ? "" : (c[n] ?? "").trim())
   if (iF < 0 || iC < 0 || iDb < 0) throw new Error("El reporte de MercadoPago no tiene las columnas esperadas")
 
   let saldoInicial: number | null = null, saldoFinal: number | null = null
@@ -108,11 +129,28 @@ export function leerReporteMP(csv: string): Lectura {
     const fecha = f.slice(0, 10), hora = f.slice(11, 19)
     desde ??= fecha
     hasta = fecha
+    // Quién: en lo que entra, el pagador; en lo que sale el "pagador" somos nosotros (no sirve).
+    const pagador = desc === "payment" && monto > 0 ? dato(c, iPN) : ""
+    const cbu = dato(c, iCta).replace(/\D/g, "")
+    let concepto = (NOMBRE[desc]?.(monto > 0)) ?? (desc || "Movimiento")
+    if (desc === "payment" && monto > 0) {
+      if (dato(c, iSub) === "QR" || dato(c, iPos)) concepto = "Cobro con QR"
+      else if (iPN >= 0 && !pagador) concepto = "Transferencia de otro banco"
+    }
+    // Lo que se informó en la transferencia es el bruto; MP acredita / debita con impuestos y comisión
+    const bruto = Number(dato(c, iB) || 0)
+    const op = (c[iS] ?? "").trim()
     filas.push({
-      fecha, hora,
-      concepto: (NOMBRE[desc]?.(monto > 0)) ?? (desc || "Movimiento"),
-      detalle: c[iS] ? `MP ${desc} ${c[iS]}` : desc,
-      referencia: (c[iS] ?? "").trim() || null,
+      fecha, hora, concepto,
+      detalle: [
+        pagador,
+        bruto && centavos(Math.abs(bruto)) !== centavos(Math.abs(monto)) ? `bruto ${moneda(Math.abs(bruto))} (${moneda(Math.abs(Math.abs(bruto) - Math.abs(monto)))} de impuestos y comisión)` : "",
+        op ? `N° ${op}` : "",
+      ].filter(Boolean).join(" · "),
+      contraparte_nombre: pagador,
+      contraparte_cuit: pagador ? normalizarCuit(dato(c, iPC)) : null,
+      contraparte_cbu: cbu.length === 22 ? cbu : null,
+      referencia: op || null,
       monto,
       saldo: saldo / 100,
     })

@@ -86,7 +86,8 @@ export function normalizarFila(f: FilaLeida, origen: OrigenLectura, lectura: num
   const saldo = parseMonto(f.saldo ?? null)
   return {
     fecha: fecha ?? "", hora, concepto, detalle,
-    contraparte_nombre: limpiarTexto(f.contraparte_nombre) || cp.nombre,
+    // "" = el lector sabe que el banco no informa el nombre: no se adivina del detalle
+    contraparte_nombre: f.contraparte_nombre === "" ? null : limpiarTexto(f.contraparte_nombre) || cp.nombre,
     // El CUIT que diga la IA vale solo si el dígito verificador da (cuitEnTexto lo controla)
     contraparte_cuit: extraerContraparte("", f.contraparte_cuit ?? "").cuit ?? cp.cuit,
     contraparte_cbu: (String(f.contraparte_cbu ?? "").replace(/\D/g, "").length === 22 ? String(f.contraparte_cbu).replace(/\D/g, "") : null) ?? cp.cbu,
