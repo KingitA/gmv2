@@ -391,25 +391,6 @@ export default function ClientesPedidosPage() {
     cargarViajes()
     cargarPickingStatus()
     cargarPendingImports()
-
-    // Realtime: recargar detalles del pedido abierto cuando el depósito escanea
-    const channel = supabase
-      .channel("erp-picking-realtime")
-      .on("postgres_changes", {
-        event: "UPDATE",
-        schema: "public",
-        table: "pedidos_detalle",
-      }, () => {
-        // Si hay un pedido abierto en el modal, recargamos sus detalles
-        setPedidoSeleccionado(prev => {
-          if (prev) cargarDetallesPedido(prev.id)
-          return prev
-        })
-        cargarPickingStatus()
-      })
-      .subscribe()
-
-    return () => { supabase.removeChannel(channel) }
   }, [])
 
   // Se vuelve a leer de la base solo cuando cambia el rango de fechas o si se
@@ -468,8 +449,18 @@ export default function ClientesPedidosPage() {
   const { queue, addToQueue, removeFromQueue, confirmOrder, retryItem } = useOrderQueue(cargarPedidos)
 
   // En vivo: un pedido nuevo, impreso, facturado o movido por otro usuario
-  // aparece solo. El picking del pedido abierto sigue con su canal propio.
-  useRealtime(["pedidos"], () => { cargarPedidos(true); cargarSueltosRef.current?.() }, { esperaMs: 1500 })
+  // aparece solo, y el pedido abierto se pone al día (estado, total, observaciones).
+  useRealtime(["pedidos"], () => {
+    cargarPedidos(true)
+    cargarSueltosRef.current?.()
+    if (modalDetalleAbierto && pedidoSeleccionado) refrescarPedidoAbierto(pedidoSeleccionado.id)
+  }, { esperaMs: 1500 })
+  // Renglones del pedido abierto: lo que escanea el depósito y lo que el vendedor
+  // agrega, cambia o saca mientras lo está cargando (Juan 15/12/2026).
+  useRealtime(["pedidos_detalle"], () => {
+    if (modalDetalleAbierto && pedidoSeleccionado) cargarDetallesPedido(pedidoSeleccionado.id)
+    cargarPickingStatus()
+  })
   const cargarSueltosRef = useRef<(() => void) | null>(null)
   useRealtime(["picking_items"], () => cargarPickingStatus(), { esperaMs: 1500 })
 
@@ -617,6 +608,13 @@ export default function ClientesPedidosPage() {
     } catch (error) {
       console.error("Error cargando detalles del pedido:", error)
     }
+  }
+
+  /** Vuelve a leer la cabecera del pedido abierto. Los datos del cliente quedan los que ya tenía. */
+  const refrescarPedidoAbierto = async (pedidoId: string) => {
+    const { data, error } = await supabase.from("pedidos").select("*, vendedores (nombre), viajes (nombre, fecha)").eq("id", pedidoId).maybeSingle()
+    if (error) { console.error("Error actualizando el pedido abierto:", error); return }
+    if (data) setPedidoSeleccionado(prev => (prev?.id === pedidoId ? { ...prev, ...data } : prev))
   }
 
   // Cambio manual de estado: pasa por el servidor, que solo acepta transiciones
@@ -1021,7 +1019,7 @@ export default function ClientesPedidosPage() {
 
       // Cambiar estado a "impreso" vía server action (admin client, bypass RLS)
       try {
-        // P2-20: solo pasa a "impreso" si estaba pendiente / en venta
+        // P2-20: solo pasa a "impreso" si estaba pendiente (en venta sigue en venta)
         const { estado } = await marcarPedidoImpreso(pedido.id)
         if (estado === "impreso") {
           setPedidos(prev => prev.map(p => p.id === pedido.id ? { ...p, estado: "impreso" } : p))
