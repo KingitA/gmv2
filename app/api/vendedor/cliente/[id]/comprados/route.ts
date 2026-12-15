@@ -23,7 +23,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       .from("clientes")
       .select("id")
       .eq("id", id)
-      .in("vendedor_id", session.vendedorIds)
+      .overlaps("vendedores_ids", session.vendedorIds)
       .maybeSingle()
     if (!cliente) {
       return NextResponse.json({ error: "Cliente inexistente o no asignado a vos." }, { status: 404 })

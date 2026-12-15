@@ -23,12 +23,12 @@ export async function GET() {
     const { count: totalClientes } = await supabase
       .from("clientes")
       .select("id", { count: "exact", head: true })
-      .in("vendedor_id", session.vendedorIds)
+      .overlaps("vendedores_ids", session.vendedorIds)
 
     const { data: ultimosPedidos } = await supabase
       .from("pedidos")
       .select("id, numero_pedido, fecha, estado, total, clientes(id, nombre)")
-      .in("vendedor_id", session.vendedorIds)
+      .overlaps("vendedores_ids", session.vendedorIds)
       .is("eliminado_at", null)
       .order("fecha", { ascending: false })
       .limit(5)
@@ -68,7 +68,7 @@ export async function GET() {
       const { data: misClientes } = await supabase
         .from("clientes")
         .select("localidad_id, localidades:localidad_id(zona_id)")
-        .in("vendedor_id", session.vendedorIds)
+        .overlaps("vendedores_ids", session.vendedorIds)
         .eq("activo", true)
         .not("localidad_id", "is", null)
       const clientesPorZona = new Map<string, number>()

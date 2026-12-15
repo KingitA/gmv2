@@ -52,6 +52,7 @@ import {
 } from "@/lib/pricing/resolver"
 import { conPreciosDelPedido, leerFichaComercial, TIPOS_BONIF_FICHA } from "@/lib/pedidos/condiciones-pedido"
 import { recalcularBonificadosPedido } from "@/lib/pedidos/mercaderia-bonificada"
+import { exigirCargaDesdeLaApp, vendedorQueCarga } from "@/lib/pedidos/quien-carga"
 import { avisarCambioDeCantidad, confirmarEstadoEnVenta, dejarParaDevolver } from "@/lib/deposito/en-venta"
 import { ErrorReglaPedido, MSG_SIN_LISTA, MSG_SIN_METODO } from "@/lib/pedidos/errores"
 import { columnasPedido, condicionDeFicha, condicionDePedido, COLS_CONDICION_PEDIDO } from "@/lib/pedidos/condicion-pago-pedido"
@@ -930,11 +931,14 @@ export async function createPedido(data: {
 
   // Obtener tasas de comisión del viajante antes del loop
   let vendedorComisiones: { comision_limpieza_bazar: number; comision_perfumeria_0: number; comision_perfumeria_plus: number } | null = null
-  if (clienteInfo.vendedor_id) {
+  // Cliente con dos vendedores: los renglones son de quien los carga (el pedido sigue a nombre del principal)
+  const cargadoPor = vendedorQueCarga()
+  const vendedorRenglones: string | null = cargadoPor ?? clienteInfo.vendedor_id ?? null
+  if (vendedorRenglones) {
     const { data: vd } = await supabase
       .from("vendedores")
       .select("comision_limpieza_bazar, comision_perfumeria_0, comision_perfumeria_plus")
-      .eq("id", clienteInfo.vendedor_id)
+      .eq("id", vendedorRenglones)
       .single()
     vendedorComisiones = vd ?? null
   }
@@ -959,6 +963,7 @@ export async function createPedido(data: {
       bonif_general_pct: item.bonifGeneralPct,
       bonif_viajante_pct: item.bonifViajantePct,
       ...item.extras,
+      ...(cargadoPor ? { vendedores: { [cargadoPor]: item.cantidad } } : {}),
     }
     let { error: itemError } = await supabase.from("pedidos_detalle").insert({ ...renglon, ...item.importado })
     // Base sin las columnas de lo importado (SQL 20261204c sin correr): el pedido se crea igual
@@ -1005,7 +1010,7 @@ export async function createPedido(data: {
         subtotal_iva: Math.round(ivaMonto * item.cantidad * 100) / 100,
         subtotal_total: Math.round(item.precioAlCliente * item.cantidad * 100) / 100,
         cliente_id: data.cliente_id,
-        vendedor_id: clienteInfo.vendedor_id ?? null,
+        vendedor_id: vendedorRenglones,
         provincia_destino: clienteInfo.provincia ?? null,
         pedido_id: pedido.id,
         numero_pedido: pedido.numero_pedido ?? null, // #11: las listas mostraban "—"
@@ -1538,7 +1543,25 @@ async function agregarItemPedidoEnContexto(
 
   const clienteInfo = { ...(pedido.clientes as any), id: pedido.cliente_id }
   const listasCache: Record<string, DatosLista> = {}
-  const vendedorId = (pedido.clientes as any)?.vendedor_id ?? null
+  const cargadoPor = vendedorQueCarga()
+  if (cargadoPor) {
+    // El otro vendedor ya cargó este artículo: se suma en el mismo renglón
+    const { data: fila, error } = await supabase.from("pedidos_detalle").select("id, precio_final").eq("pedido_id", pedidoId).eq("articulo_id", productoId)
+      .not("es_bonificado", "is", true).gt("cantidad", 0).order("id").limit(1).maybeSingle()
+    if (error) throw error
+    if (fila) {
+      const r = await actualizarCantidadItem(fila.id, pedidoId, cantidad, { deVendedor: true })
+      return {
+        success: true,
+        item: {
+          id: fila.id as string, articulo_id: productoId, cantidad, precio_final: Number(fila.precio_final), subtotal: r.subtotal,
+          precio_base: Number(fila.precio_final), sku: articuloConDescuentos?.sku ?? null, descripcion: articuloConDescuentos?.descripcion ?? null,
+        },
+        total: r.total,
+      } as any
+    }
+  } else await exigirCargaDesdeLaApp(supabase, pedidoId)
+  const vendedorId = cargadoPor ?? (pedido.clientes as any)?.vendedor_id ?? null
 
   // Etapa 2 (paralelo): lo que depende del cliente/pedido.
   const [condProvMap, condMarcaMap, { general, viajante }, vendedorRes] = await Promise.all([
@@ -1584,6 +1607,7 @@ async function agregarItemPedidoEnContexto(
       bonif_general_pct: precio.bonifGeneralPct,
       bonif_viajante_pct: precio.bonifViajantePct,
       ...extras,
+      ...(cargadoPor ? { vendedores: { [cargadoPor]: cantidad } } : {}),
     })
     .select("id")
     .single()
@@ -1770,13 +1794,21 @@ export async function actualizarCantidadItem(
   const item = itemRes.data
   if (itemRes.error || !item) throw new Error("Ítem no encontrado")
 
-  const subtotal = Math.round(item.precio_final * cantidad * 100) / 100
-  const { error } = await supabase
-    .from("pedidos_detalle")
-    .update({ cantidad, subtotal })
-    .eq("id", itemId)
-
-  if (error) throw error
+  let subtotal = Math.round(item.precio_final * cantidad * 100) / 100
+  const cargadoPor = vendedorQueCarga()
+  if (cargadoPor) {
+    // `cantidad` es la parte de este vendedor: la del otro queda como está
+    const { data: entera, error } = await supabase.rpc("pedido_renglon_parte", { p_detalle: itemId, p_vendedor: cargadoPor, p_cantidad: cantidad })
+    if (error) throw error
+    subtotal = Math.round(item.precio_final * Number(entera) * 100) / 100
+  } else {
+    await exigirCargaDesdeLaApp(supabase, pedidoId)
+    const { error } = await supabase
+      .from("pedidos_detalle")
+      .update({ cantidad, subtotal })
+      .eq("id", itemId)
+    if (error) throw error
+  }
   if (opts.deVendedor) await avisarCambioDeCantidad(supabase, itemId)
 
   const total = await recalcularTotalPedido(supabase, pedidoId)
@@ -1787,6 +1819,17 @@ export async function eliminarItemPedido(itemId: string, pedidoId: string, opts:
   const supabase = await createClient()
   await assertPedidoEditable(supabase, pedidoId)
 
+  const cargadoPor = vendedorQueCarga()
+  if (cargadoPor) {
+    // Saca SOLO lo suyo: si el otro vendedor también lo cargó, el renglón queda con lo del otro
+    const { data: queda, error } = await supabase.rpc("pedido_renglon_parte", { p_detalle: itemId, p_vendedor: cargadoPor, p_cantidad: 0 })
+    if (error) throw error
+    if (Number(queda) > 0) {
+      if (opts.deVendedor) await avisarCambioDeCantidad(supabase, itemId)
+      return { success: true, total: await recalcularTotalPedido(supabase, pedidoId) }
+    }
+  } else await exigirCargaDesdeLaApp(supabase, pedidoId)
+
   // Sacado por el vendedor y ya separado en depósito: queda en 0 hasta que lo devuelvan al estante
   if (!opts.deVendedor || !(await dejarParaDevolver(supabase, itemId))) {
     const { error } = await supabase.from("pedidos_detalle").delete().eq("id", itemId).eq("pedido_id", pedidoId)
@@ -1795,6 +1838,24 @@ export async function eliminarItemPedido(itemId: string, pedidoId: string, opts:
 
   const total = await recalcularTotalPedido(supabase, pedidoId)
   return { success: true, total }
+}
+
+/** La oficina cambia de quién es un renglón en un pedido de dos vendedores (y con él, la comisión). */
+export async function asignarVendedorRenglon(itemId: string, pedidoId: string, vendedorId: string) {
+  const supabase = await createClient()
+  await assertPedidoEditable(supabase, pedidoId)
+  await exigirCargaDesdeLaApp(supabase, pedidoId)
+  const [{ data: pedido }, { data: fila }] = await Promise.all([
+    supabase.from("pedidos").select("vendedores_ids").eq("id", pedidoId).single(),
+    supabase.from("pedidos_detalle").select("cantidad").eq("id", itemId).eq("pedido_id", pedidoId).single(),
+  ])
+  if (!pedido || !fila) throw new Error("Renglón no encontrado")
+  if (!((pedido as any).vendedores_ids || []).includes(vendedorId)) throw new Error("Ese vendedor no comparte este cliente")
+  const { error } = await supabase.from("pedidos_detalle").update({ vendedores: { [vendedorId]: Number(fila.cantidad) } }).eq("id", itemId)
+  if (error) throw error
+  await recalcularTotalPedido(supabase, pedidoId)
+  revalidatePath("/clientes-pedidos")
+  return { success: true }
 }
 
 export async function guardarItemsPedido(

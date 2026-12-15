@@ -7,6 +7,7 @@ import { fechaISO, hoyISO, sumarDiasISO } from "@/lib/formato"
 import { idsClientesEmpleados } from "@/lib/personal/empleados"
 import { cuentaPersonalDe, resumenCuentaPersonal } from "@/lib/cuenta-corriente/cuenta-personal"
 import { startOfDayArgentina } from "@/lib/utils"
+import { parteDe } from "@/lib/pedidos/vendedores-renglon"
 
 // GET /api/vendedor/estadisticas
 // KPIs del vendedor autenticado: ventas por mes (últimos 6), top clientes
@@ -30,13 +31,30 @@ export async function GET() {
     const pedidos = await fetchAllRows(() =>
       supabase
         .from("pedidos")
-        .select("fecha, total, estado, cliente_id, clientes(nombre)")
-        .in("vendedor_id", session.vendedorIds)
+        .select("id, fecha, total, estado, cliente_id, vendedor_id, vendedor2_id, clientes(nombre)")
+        .overlaps("vendedores_ids", session.vendedorIds)
         .is("eliminado_at", null)
         .neq("estado", "cancelado")
         .gte("fecha", desdeStr)
         .order("fecha", { ascending: true })
     )
+
+    // Pedido de dos vendedores: cada uno ve lo que vendió él, no el total
+    const compartidos = new Map((pedidos || []).filter((p: any) => p.vendedor2_id).map((p: any) => [p.id, p]))
+    if (compartidos.size) {
+      const ids = [...compartidos.keys()]
+      const renglones: any[] = []
+      for (let i = 0; i < ids.length; i += 100) {
+        const tanda = ids.slice(i, i + 100)
+        renglones.push(...(await fetchAllRows(() => supabase.from("pedidos_detalle").select("id, pedido_id, cantidad, subtotal, es_bonificado, vendedores").in("pedido_id", tanda).order("id"))))
+      }
+      for (const p of compartidos.values()) p.total = 0
+      for (const r of renglones) {
+        const p = compartidos.get(r.pedido_id)
+        if (!p || r.es_bonificado || !(Number(r.cantidad) > 0)) continue
+        p.total += (Number(r.subtotal) || 0) * (parteDe(r, session.vendedorIds, p.vendedor_id) / Number(r.cantidad))
+      }
+    }
 
     // Ventas por mes
     const meses = new Map<string, { total: number; pedidos: number }>()
@@ -113,7 +131,7 @@ export async function GET() {
     // empleados (clientes.es_empleado): no son deuda de clientes.
     const [carteraTodos, empleados] = await Promise.all([
       fetchAllRows<{ id: string }>(() =>
-        supabase.from("clientes").select("id").in("vendedor_id", session.vendedorIds),
+        supabase.from("clientes").select("id").overlaps("vendedores_ids", session.vendedorIds),
       ),
       idsClientesEmpleados(supabase),
     ])

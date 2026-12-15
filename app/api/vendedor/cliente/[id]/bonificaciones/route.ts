@@ -29,7 +29,7 @@ async function clienteDelUsuario(supabase: any, session: any, id: string) {
     .from("clientes")
     .select("id")
     .eq("id", id)
-    .in("vendedor_id", session.vendedorIds)
+    .overlaps("vendedores_ids", session.vendedorIds)
     .maybeSingle()
   return data
 }

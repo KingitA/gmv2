@@ -27,6 +27,12 @@ export interface CapturaPedido {
   localId?: string | null
   /** Fecha del pedido (YYYY-MM-DD, hora Argentina de la captura) */
   fecha?: string | null
+  /**
+   * SOLO en clientes con dos vendedores: quién está cargando. Las cantidades que se le pasan a
+   * agregar/actualizar/eliminar renglón son entonces SU parte (lib/pedidos/vendedores-renglon.ts):
+   * lo que cargó el otro no se toca nunca.
+   */
+  vendedorId?: string | null
 }
 
 const almacen = new AsyncLocalStorage<CapturaPedido>()

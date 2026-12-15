@@ -15,19 +15,19 @@ export async function GET() {
     const [{ data: zonas }, { data: locs }, { data: clientes }, { data: cz }] = await Promise.all([
       supabase.from("zonas").select("id, nombre, descripcion, dias_visita").order("nombre"),
       supabase.from("localidades").select("id, zona_id"),
-      supabase.from("clientes").select("id, localidad_id, vendedor_id").eq("activo", true),
+      supabase.from("clientes").select("id, localidad_id, vendedores_ids").eq("activo", true),
       supabase.from("clientes_zonas").select("cliente_id, zona_id"),
     ])
 
     const zonaDeLocalidad = new Map((locs || []).map((l: any) => [l.id, l.zona_id]))
-    const vendedorDeCliente = new Map((clientes || []).map((c: any) => [c.id, c.vendedor_id]))
+    const misClientes = new Set((clientes || []).filter((c: any) => (c.vendedores_ids || []).some((v: string) => session.vendedorIds.includes(v))).map((c: any) => c.id))
     const clientesPorZona = new Map<string, Set<string>>()
     const misPorZona = new Map<string, Set<string>>()
     const add = (zonaId: string | null, clienteId: string) => {
       if (!zonaId) return
       if (!clientesPorZona.has(zonaId)) clientesPorZona.set(zonaId, new Set())
       clientesPorZona.get(zonaId)!.add(clienteId)
-      if (session.vendedorIds.includes(vendedorDeCliente.get(clienteId))) {
+      if (misClientes.has(clienteId)) {
         if (!misPorZona.has(zonaId)) misPorZona.set(zonaId, new Set())
         misPorZona.get(zonaId)!.add(clienteId)
       }

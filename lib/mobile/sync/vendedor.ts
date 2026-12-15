@@ -263,7 +263,7 @@ const cuentas: DatasetDef = {
   async cargar(ctx, ids) {
     const vendedorIds = await vendedorIdsDe(ctx.supabase, ctx.sesion.user.id)
     if (!vendedorIds.length) return []
-    const cartera = await fetchAllRows<{ id: string }>(() => ctx.supabase.from("clientes").select("id").in("vendedor_id", vendedorIds).eq("activo", true))
+    const cartera = await fetchAllRows<{ id: string }>(() => ctx.supabase.from("clientes").select("id").overlaps("vendedores_ids", vendedorIds).eq("activo", true))
     // Por cambios: solo los marcados que son de su cartera (los demás salen como borrados)
     const marcados = ids ? new Set(ids) : null
     const cli = marcados ? cartera.filter((c) => marcados.has(c.id)) : cartera
@@ -296,7 +296,7 @@ export async function cargarPedidosVendedor(supabase: any, vendedorIds: string[]
     const { data, error } = await supabase
       .from("pedidos")
       .select("id")
-      .in("vendedor_id", vendedorIds)
+      .overlaps("vendedores_ids", vendedorIds)
       .is("eliminado_at", null)
       .or(`fecha.gte.${corte},estado.in.(${ESTADOS_VIVOS.join(",")})`)
       .order("fecha", { ascending: false })
