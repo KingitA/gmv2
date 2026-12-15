@@ -13,7 +13,7 @@ import { IconoCategoria, TINTE_HABITUALES, TINTE_NOVEDADES, TINTE_OFERTAS, tinte
 import { usePedidoEnCurso, useVer, type LineaCarrito } from "./contexto"
 import { fmtSeg } from "./Marco"
 import { condParaServidor } from "../../datos/cond-servidor"
-import { esEnVivo, pedidoPerdido } from "../../datos/en-vivo"
+import { detenido, esEnVivo, pedidoPerdido } from "../../datos/en-vivo"
 import { AvisoVivo, EstadoSubida } from "./EstadoSubida"
 import { mensajeFaltaListaMetodo } from "@gm/pricing"
 import { CuadroSegmentos, textoSegmentos } from "../segmentos-ui"
@@ -641,7 +641,7 @@ export function Carrito() {
         peligro
         onConfirmar={() => { void p.descartar().then(() => volver(2)) }}
       >
-        {p.borrador?.pedidoId ? "El pedido queda como estaba en el sistema." : `Se borran los ${p.totalItems} ítems cargados para ${p.cliente.nombre}${yaSubio && p.borrador && esEnVivo(p.borrador) ? " y el pedido que la oficina ya estaba viendo" : ""}. Lo podés recuperar durante ${DIAS_DESCARTADOS} días en Mis pedidos → Descartados.`}
+        {p.borrador?.pedidoId ? "El pedido queda como estaba en el sistema." : `Se borran los ${p.totalItems} ítems cargados para ${p.cliente.nombre}${yaSubio && p.borrador && esEnVivo(p.borrador) && !detenido(p.borrador.vivo) ? " y el pedido que la oficina ya estaba viendo" : ""}.${p.borrador && detenido(p.borrador.vivo) && !pedidoPerdido(p.borrador.vivo) ? " El pedido de la oficina NO se borra porque ya lo tomaron: si no va, avisales." : ""} Lo podés recuperar durante ${DIAS_DESCARTADOS} días en Mis pedidos → Descartados.`}
       </HojaConfirmar>
     </Pantalla>
   )

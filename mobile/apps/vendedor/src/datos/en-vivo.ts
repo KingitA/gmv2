@@ -265,6 +265,13 @@ export function conRechazo(b: Borrador, codigo: string | undefined, mensaje: str
   return { ...b, vivo: { ...v, firmaCerrada: v.firma, aviso: { codigo: c, mensaje } } }
 }
 
+/**
+ * El servidor todavía no conoce esta operación (app nueva contra un ERP sin actualizar). No es un
+ * problema del pedido: el carrito sigue como pendiente y se vuelve a intentar más tarde.
+ */
+export const servidorSinActualizar = (o: Pick<ItemOutbox, "estado" | "error">) => o.estado === "rechazado" && /^Operación desconocida/i.test(o.error || "")
+export const sinSubir = (b: Borrador): Borrador => ({ ...b, vivo: { ...(b.vivo ?? VIVO_VACIO), firma: null, firmaCerrada: null } })
+
 /** El pedido del servidor se eliminó o se cerró: lo cargado sigue como un pedido NUEVO. */
 export const comoPedidoNuevo = (b: Borrador): Borrador =>
   ({ ...b, localId: uuidv4(), numeroPedido: null, vivo: null, items: b.items.map((i) => ({ ...i, detalleId: null })) })

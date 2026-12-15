@@ -11,16 +11,20 @@ import type { AlmacenGuardados } from "./guardados"
 import { resguardoDe } from "./recuperacion"
 import {
   comoPedidoNuevo, conCierre, conRechazo, conRespuesta, esEnVivo, firmaDe, hayQueBorrar, novedadDeOficina, opsDe, pedirEstado, planear,
-  TIPO_DESCARTAR, TIPO_VIVO, VIVO_VACIO, type OpVivo, type ResultadoVivo,
+  TIPO_DESCARTAR, TIPO_VIVO, servidorSinActualizar, sinSubir, VIVO_VACIO, type OpVivo, type ResultadoVivo,
 } from "./en-vivo"
 import { preciosAl } from "./precios"
 
 /** Se juntan los toques de este rato en un guardado: en segundos en la oficina, sin un envío por toque. */
 const ESPERA_MS = 900
 
+const PAUSA_SERVIDOR_VIEJO_MS = 10 * 60_000
+
 export class PedidoEnVivo {
   private serie: Promise<unknown> = Promise.resolve()
   private reloj: ReturnType<typeof setTimeout> | null = null
+  /** ERP sin actualizar: no se suben guardados hasta esta hora (confirmar anda igual, va entero) */
+  private pausaHasta = 0
 
   constructor(private rt: Runtime, private almacen: AlmacenBorradores, private guardados: AlmacenGuardados, private esperaMs = ESPERA_MS, private vigencia: () => string | null = () => preciosAl(rt)) {}
 
@@ -55,6 +59,7 @@ export class PedidoEnVivo {
       if (!uid) return
       await this.almacen.cargar()
       await this.procesarRechazos(uid)
+      if (Date.now() < this.pausaHasta) return
       for (const b of this.almacen.deUsuario(uid)) await this.subir(uid, b.clienteId)
     })
   }
@@ -142,11 +147,27 @@ export class PedidoEnVivo {
   /** Un guardado rechazado se cuenta en el pedido (no queda como "operación rechazada" suelta). */
   private async procesarRechazos(uid: string) {
     for (const o of await this.rt.outbox.noEnviados()) {
-      if (o.tipo !== TIPO_VIVO || o.estado !== "rechazado" || o.usuarioId !== uid) continue
+      if (o.estado !== "rechazado" || o.usuarioId !== uid) continue
+      const viejo = servidorSinActualizar(o)
+      if (viejo && o.tipo === TIPO_DESCARTAR) {
+        if (Date.now() >= this.pausaHasta) await this.rt.outbox.reencolar(o.key)
+        this.pausar()
+        continue
+      }
+      if (o.tipo !== TIPO_VIVO) continue
       const b = this.almacen.deUsuario(uid).find((x) => x.localId === (o.payload as OpVivo).local_id)
-      if (b) await this.almacen.guardar(uid, conRechazo(b, (o.resultado as { codigo?: string } | null)?.codigo, o.error || "La oficina no pudo recibir este pedido."))
+      if (viejo) {
+        this.pausar()
+        if (b) await this.almacen.guardar(uid, sinSubir(b))
+      } else if (b) await this.almacen.guardar(uid, conRechazo(b, (o.resultado as { codigo?: string } | null)?.codigo, o.error || "La oficina no pudo recibir este pedido."))
       await this.rt.outbox.descartar(o.key)
     }
+  }
+
+  private pausar() {
+    if (Date.now() < this.pausaHasta) return
+    this.pausaHasta = Date.now() + PAUSA_SERVIDOR_VIEJO_MS
+    setTimeout(() => this.programar(), PAUSA_SERVIDOR_VIEJO_MS + 1000)
   }
 
   /** Retira los guardados que no salieron. Devuelve los que sí (su resultado no se conoce). */

@@ -969,6 +969,41 @@ describe("N.º 1 · cualquier rechazo deja el pedido entero y se puede reintenta
     })
   }
 
+  it("app nueva contra un servidor sin actualizar: sigue como borrador, sin error ni insistir, y sube cuando se actualiza", async () => {
+    const viejo = (_n: number, body: any) => (/vivo/.test(body.tipo) ? { status: 422, body: { estado: "rechazado", error: `Operación desconocida: ${body.tipo}` } } : undefined)
+    e.corte = viejo
+    await cargar(e)
+    for (let i = 0; i < 4; i++) await e.pasarUnRato()
+    expect(e.llamadas).toHaveLength(1)
+    expect(await e.pendientes()).toHaveLength(0)
+    expect(e.b.vivo!.aviso).toBeNull()
+    expect(situacion(e.b, [])).toBe("pendiente")
+    nuncaSePierde(e, CARRITO)
+    e.corte = null // se actualizó
+    ;(e.vivo as any).pausaHasta = 0
+    await e.pasarUnRato()
+    expect(renglones()).toEqual(CARRITO)
+    // Descartar contra el viejo: tampoco se pierde la orden
+    e.corte = viejo
+    await e.vivo.descartar("u1", CLIENTE)
+    await e.pasarUnRato()
+    expect(pedidos()[0].estado).toBe("en_venta")
+    e.corte = null
+    ;(e.vivo as any).pausaHasta = 0
+    await e.pasarUnRato()
+    expect(pedidos()[0].estado).toBe("eliminado")
+  })
+
+  it("confirmar contra un servidor sin actualizar: entra entero", async () => {
+    e.corte = (_n, body) => (/vivo/.test(body.tipo) ? { status: 422, body: { estado: "rechazado", error: "Operación desconocida: x" } } : undefined)
+    await cargar(e)
+    await e.pasarUnRato()
+    await e.confirmar()
+    await e.pasarUnRato()
+    nuncaSePierde(e, CARRITO)
+    expect(enElServidor()).toHaveLength(1)
+  })
+
   it("app vieja (426), 403 o cualquier 4xx sin explicación", async () => {
     for (const status of [400, 403, 404, 413, 426]) {
       e = await Equipo.nuevo()

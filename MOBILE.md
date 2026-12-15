@@ -249,6 +249,8 @@ ninguno, nunca a medias sin avisar. No relajar ninguna de estas reglas:
   primer envío, con la misma clave (no duplica). Los cobros NO tienen segunda copia.
 - **Base que no abre**: 3 intentos y después una base nueva (`abrirBaseDeLaApp`), recordada.
 - **No se pudo guardar**: `datos/escritor.ts` reintenta y tapa la pantalla con el aviso.
+- **ERP sin actualizar** ("Operación desconocida"): el carrito sigue como pendiente y se reintenta
+  cada 10 min; confirmar anda igual (va entero).
 - **Descartar** pide confirmación y queda 15 días en Descartados (`datos/guardados.ts`).
 
 #### Aviso de que volvió internet (vendedor 0.4.24)

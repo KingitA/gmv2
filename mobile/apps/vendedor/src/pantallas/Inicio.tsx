@@ -9,6 +9,7 @@ import { rechazosDe, useClientes, useMe, usePedidos, useRefrescarAlEntrar, useVi
 import { hoyISO } from "@gm/formato"
 import { useBilletera } from "../datos/billetera"
 import { usePreciosVencidos } from "../datos/precios"
+import { TIPO_DESCARTAR, servidorSinActualizar } from "../datos/en-vivo"
 import { AvisosBcra, BadgeEstado, fechaConDia, fechaCorta, formatCurrency, HojaConfirmar, Pantalla, Rechazos, SinEnviar, useEnterCierraTeclado, useToast } from "../ui"
 
 // Inicio del vendedor (port de app/vendedor/page.tsx). Atrás acá MINIMIZA la app (lo
@@ -78,7 +79,8 @@ export function Inicio() {
       {/* Lo que la oficina rechazó (un cobro, un pedido…) se ve apenas se abre la app: no queda escondido en un contador */}
       <PedidosNoEnviados />
       {/* El retiro rechazado se ve en la billetera (27/11), no acá */}
-      <Rechazos items={rechazosDe(ops, "").filter((o) => !o.tipo.startsWith("retiro."))} ayuda="Eso NO quedó registrado en el sistema. Revisalo y, si corresponde, cargalo de nuevo." />
+      <Rechazos items={rechazosDe(ops, TIPO_DESCARTAR).filter((o) => !servidorSinActualizar(o))} ayuda="El pedido sigue en la oficina. Lo que habías cargado está en Mis pedidos → Descartados." />
+      <Rechazos items={rechazosDe(ops, "").filter((o) => !o.tipo.startsWith("retiro.") && o.tipo !== TIPO_DESCARTAR)} ayuda="Eso NO quedó registrado en el sistema. Revisalo y, si corresponde, cargalo de nuevo." />
       {/* Veredicto del BCRA de los cheques cobrados (llega después del cobro, también si se cargó sin señal) */}
       <AvisosBcra />
       <div className="mx-auto w-full max-w-2xl space-y-6 p-4">
