@@ -1,4 +1,4 @@
-import { StrictMode, useEffect } from "react"
+import { StrictMode, useEffect, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { createBrowserRouter, redirect, RouterProvider, type RouteObject } from "react-router"
 import { instalarBotonAtras } from "../nav/atras"
@@ -12,6 +12,8 @@ export interface OpcionesMontar {
   nombreApp: string
   /** Rutas del módulo. "/" es la raíz (home del módulo). */
   rutas: RouteObject[]
+  /** Encima de todas las pantallas (p. ej. "el teléfono no puede guardar") */
+  global?: ReactNode
 }
 
 function Puerta({ nombreApp, router }: { nombreApp: string; router: ReturnType<typeof createBrowserRouter> }) {
@@ -57,6 +59,7 @@ export async function montarApp(opts: OpcionesMontar): Promise<Runtime> {
       <GmProvider runtime={runtime}>
         <Atras router={router} />
         <Puerta nombreApp={opts.nombreApp} router={router} />
+        {opts.global}
       </GmProvider>
     </StrictMode>,
   )

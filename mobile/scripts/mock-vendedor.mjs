@@ -211,6 +211,8 @@ const EDITABLES = ["en_revision", "en_venta", "pendiente", "impreso", "en_prepar
 let MODO_BCRA = "apto" // apto | riesgo | caido
 let MODO_OCR = "ok" // ok | caido | sin_datos | lento | sin_cuit
 let RECHAZAR_COBROS = false
+let RECHAZAR_PEDIDOS = false // POST /__mock/rechazar-pedidos?on=1
+let DEMORA_OUTBOX = 0 // POST /__mock/demora?ms=1500: para ver "Enviando… 3 de 12"
 const parchePedido = (id) => { const p = S.pedidos.find((x) => x.id === id && x.estado !== "eliminado"); return { dataset: "vendedor_pedidos", upserts: p ? [filaPedido(p)] : [], deletes: p ? [] : [id] } }
 const parcheCliente = (id) => { const c = clienteDe(id); return [{ dataset: "vendedor_clientes", upserts: c ? [c] : [], deletes: c ? [] : [id] }, { dataset: "vendedor_cc", upserts: c ? [filaCC(id)] : [], deletes: c ? [] : [id] }] }
 const parcheViaje = (id) => { const v = S.viajes.find((x) => x.id === id); return { dataset: "vendedor_viajes", upserts: v ? [filaViaje(v)] : [], deletes: v ? [] : [id] } }
@@ -218,6 +220,7 @@ const parcheViaje = (id) => { const v = S.viajes.find((x) => x.id === id); retur
 function aplicarPedido(p, capturadoAt) {
   const c = clienteDe(p.cliente_id)
   if (!c) throw new Rechazo("El cliente ya no existe.")
+  if (RECHAZAR_PEDIDOS) throw new Rechazo(`${c.nombre} fue dado de baja: el pedido no se puede tomar.`)
   let ped = p.pedido_id ? S.pedidos.find((x) => x.id === p.pedido_id) : S.pedidos.find((x) => x.local_id === p.local_id)
   if (p.en_vivo && ped?.estado === "eliminado") throw new Rechazo("La oficina eliminó este pedido: lo que cargaste sigue guardado en el equipo.", "PEDIDO_ELIMINADO")
   if (p.pedido_id && (!ped || ped.estado === "eliminado")) throw new Rechazo("El pedido fue eliminado: los cambios no se aplicaron.")
@@ -232,9 +235,9 @@ function aplicarPedido(p, capturadoAt) {
   if (creado) ped.creaciones++
   // Renglones al ESTADO FINAL (idempotente)
   const previos = ped.detalle
-  // Cierre de un pedido en vivo: lo que el equipo no nombra (lo cargó la oficina) queda
-  const ajenos = p.en_vivo ? previos.filter((d) => !p.items.some((i) => i.articulo_id === d.articulo_id) && !(p.quitados || []).includes(d.articulo_id)) : []
-  ped.detalle = ajenos.concat(p.items.map((i) => {
+  // Manda la app: lo que el carrito no tiene se va; si el vendedor no lo sacó, se le informa
+  const sacados = p.en_vivo ? previos.filter((d) => !p.items.some((i) => i.articulo_id === d.articulo_id) && !(p.quitados || []).includes(d.articulo_id)).map((d) => ({ articulo_id: d.articulo_id, cantidad: d.cantidad, descripcion: S.f.articulos.find((x) => x.id === d.articulo_id)?.descripcion ?? null })) : []
+  ped.detalle = (p.items.map((i) => {
     const previo = previos.find((d) => d.id === i.detalle_id) || previos.find((d) => d.articulo_id === i.articulo_id)
     return { id: previo?.id || randomUUID(), articulo_id: i.articulo_id, cantidad: Number(i.cantidad), precio_base: i.precio_neto ?? i.precio, precio_final: Number(i.precio), subtotal: r2(i.precio * i.cantidad), es_bonificado: false, estado_item: "PENDIENTE", descuento_propio_pct: 0, bonif_viajante_pct: 0 }
   }))
@@ -253,7 +256,7 @@ function aplicarPedido(p, capturadoAt) {
     if (v && v.estado === "programado" && (!ped.viaje_id || ped.viaje_id === v.id)) { ped.viaje_id = v.id; viaje = { asignado: true } }
     else viaje = { asignado: false, motivo: !v ? "el viaje ya no está en tu calendario" : "el viaje ya salió: el pedido quedó sin viaje y lo asigna la oficina" }
   }
-  return { pedido_id: ped.id, ...(viaje ? { viaje } : {}), numero_pedido: ped.numero_pedido, total: ped.total, creado, ...(creado ? { estado: ped.estado } : {}), precios_verificados: true, replica: [parchePedido(ped.id), ...parcheCliente(p.cliente_id), ...(viaje?.asignado ? [parcheViaje(p.viaje_id)] : [])] }
+  return { pedido_id: ped.id, ...(viaje ? { viaje } : {}), numero_pedido: ped.numero_pedido, total: ped.total, creado, confirmado: p.confirmar !== false, sacados, afuera: [], renglones: ped.detalle.map((d) => ({ detalle_id: d.id, articulo_id: d.articulo_id, cantidad: d.cantidad })), ...(creado ? { estado: ped.estado } : {}), precios_verificados: true, replica: [parchePedido(ped.id), ...parcheCliente(p.cliente_id), ...(viaje?.asignado ? [parcheViaje(p.viaje_id)] : [])] }
 }
 
 // = pedido.en_vivo / pedido.descartar_vivo de lib/mobile/outbox/vendedor.ts (15/12/2026)
@@ -299,6 +302,7 @@ const HANDLERS = {
   "pedido.editar": (u, p, m) => aplicarPedido(p, m.capturado_at),
   "pedido.en_vivo": (u, p, m) => guardarEnVivo(p, m.capturado_at),
   "pedido.descartar_vivo": (u, p) => {
+    if (p.explicito !== true) throw new Rechazo("El pedido no se borró: falta la confirmación del vendedor")
     const ped = S.pedidos.find((x) => x.local_id === p.local_id || x.id === p.pedido_id)
     if (ped && ped.estado !== "eliminado") { if (ped.estado !== "en_venta") throw new Rechazo(`La oficina ya pasó el pedido a "${ped.estado}": no se eliminó.`, "PEDIDO_TOMADO"); ped.estado = "eliminado" }
     return { replica: [{ dataset: "vendedor_pedidos", upserts: [], deletes: ped ? [ped.id] : [] }] }
@@ -470,6 +474,8 @@ createServer(async (req, res) => {
       if (accion === "tomar") ped.estado = "pendiente"
     }
     if (url.pathname === "/__mock/rechazar-cobros") RECHAZAR_COBROS = url.searchParams.get("on") !== "0"
+    if (url.pathname === "/__mock/rechazar-pedidos") RECHAZAR_PEDIDOS = url.searchParams.get("on") !== "0"
+    if (url.pathname === "/__mock/demora") DEMORA_OUTBOX = Number(url.searchParams.get("ms")) || 0
     if (url.pathname === "/__mock/bcra") MODO_BCRA = url.searchParams.get("modo") || "apto"
     if (url.pathname === "/__mock/ocr") MODO_OCR = url.searchParams.get("modo") || "ok"
     if (url.pathname === "/__mock/precio") {
@@ -537,6 +543,7 @@ createServer(async (req, res) => {
     return json(200, { dataset: ds, modo: "snapshot", cursor: `s:${hash}`, generado_at: new Date().toISOString(), sin_cambios: mismo, upserts: mismo ? [] : filas, deletes: [] })
   }
   if (url.pathname === "/api/mobile/outbox") {
+    if (DEMORA_OUTBOX) await new Promise((r) => setTimeout(r, DEMORA_OUTBOX))
     const m = body
     const hash = JSON.stringify([m.tipo, m.payload])
     const previa = S.claves.get(m.idempotency_key)

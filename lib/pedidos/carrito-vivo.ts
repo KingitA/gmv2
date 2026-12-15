@@ -2,21 +2,20 @@
 // el pedido me aparezca; si no hay señal que quede en la cola hasta que reciba señal".
 //
 // El pedido sube "en_venta" con el primer artículo y después viaja SOLO LO QUE CAMBIÓ, por
-// renglón y con la cantidad absoluta (0 = lo sacó). Nunca "el pedido entero pisa al que
-// está": la oficina (y el día de mañana otro vendedor) puede tocar el mismo pedido y sus
-// renglones quedan. Módulo PURO: lo usan el handler del outbox y los tests.
+// renglón y con la cantidad absoluta (0 = lo sacó).
+//
+// MANDA LA APP (Juan, 15/12/2026: "el responsable del pedido es el usuario de la app"):
+//  - Mientras se carga, lo que agrega la oficina no se toca: baja al carrito, el vendedor lo ve
+//    y, si no va, lo saca él.
+//  - Al CONFIRMAR, el pedido queda igual al carrito (`completo`): lo que haya de más se saca y
+//    se le informa al vendedor. Lo que la oficina cambió o sacó vuelve a como lo tiene él.
+// Módulo PURO: lo usan el handler del outbox y los tests.
 
 export interface CambioRenglon {
   articulo_id: string
   /** Cantidad final del renglón. 0 = el vendedor lo sacó */
   cantidad: number
   detalle_id?: string | null
-  /**
-   * Cantidad que el equipo sabe que tenía el servidor. Si es igual a `cantidad`, el vendedor
-   * NO tocó este renglón: lo que diga el servidor manda (lo cambió la oficina).
-   * Ausente = no se sabe ⇒ vale la cantidad del equipo.
-   */
-  previa?: number | null
 }
 
 export interface RenglonServidor {
@@ -34,9 +33,11 @@ export interface PasosFusion {
 
 /**
  * Qué hacer en el pedido con los cambios del equipo. Los renglones que el equipo no nombra
- * no se tocan. Idempotente: aplicado dos veces no cambia nada la segunda.
+ * no se tocan, salvo con `completo`: ahí `cambios` es el pedido entero y lo demás se saca.
+ * Idempotente: aplicado dos veces no cambia nada la segunda. Un renglón en 0 ya está sacado
+ * (espera que el depósito lo devuelva al estante): solo cuenta si se vuelve a pedir.
  */
-export function fusionarRenglones(actuales: RenglonServidor[], cambios: CambioRenglon[]): PasosFusion {
+export function fusionarRenglones(actuales: RenglonServidor[], cambios: CambioRenglon[], opts: { completo?: boolean } = {}): PasosFusion {
   const pasos: PasosFusion = { eliminar: [], actualizar: [], agregar: [] }
   const libres = actuales.filter((d) => !d.es_bonificado)
   const tomar = (pred: (d: RenglonServidor) => boolean) => {
@@ -45,17 +46,30 @@ export function fusionarRenglones(actuales: RenglonServidor[], cambios: CambioRe
   }
   for (const c of cambios) {
     const cantidad = Number(c.cantidad)
-    const fila = (c.detalle_id ? tomar((d) => d.id === c.detalle_id && d.articulo_id === c.articulo_id) : null) ?? tomar((d) => d.articulo_id === c.articulo_id)
+    const fila = (c.detalle_id ? tomar((d) => d.id === c.detalle_id && d.articulo_id === c.articulo_id) : null)
+      ?? tomar((d) => d.articulo_id === c.articulo_id && Number(d.cantidad) > 0) ?? tomar((d) => d.articulo_id === c.articulo_id)
     if (!(cantidad > 0)) {
-      if (fila) pasos.eliminar.push(fila.id)
+      if (fila && Number(fila.cantidad) > 0) pasos.eliminar.push(fila.id)
     } else if (!fila) {
       // Que falte (la oficina lo sacó, o un guardado no entró) nunca pierde lo que el vendedor tiene en el carrito
       pasos.agregar.push({ articulo_id: c.articulo_id, cantidad })
-    } else if (Number(fila.cantidad) !== cantidad && !(c.previa != null && Number(c.previa) === cantidad)) {
+    } else if (Number(fila.cantidad) !== cantidad) {
       pasos.actualizar.push({ id: fila.id, cantidad })
     }
   }
+  if (opts.completo) for (const d of libres) if (Number(d.cantidad) > 0) pasos.eliminar.push(d.id)
   return pasos
+}
+
+/** ¿El pedido del servidor tiene EXACTAMENTE estos renglones? (mismos artículos, mismas cantidades) */
+export function mismosRenglones(a: Array<{ articulo_id: string; cantidad: number }>, b: Array<{ articulo_id: string; cantidad: number }>): boolean {
+  const suma = (l: typeof a) => {
+    const m = new Map<string, number>()
+    for (const x of l) if (Number(x.cantidad) > 0) m.set(x.articulo_id, (m.get(x.articulo_id) ?? 0) + Number(x.cantidad))
+    return m
+  }
+  const x = suma(a), y = suma(b)
+  return x.size === y.size && [...x].every(([id, n]) => Math.abs(n - (y.get(id) ?? -1)) < 0.01) // la base redondea a 2 decimales
 }
 
 /** Motivos por los que un guardado en vivo no se puede aplicar nunca más a ese pedido. */

@@ -14,6 +14,7 @@ dependencies {
     implementation project(':capacitor-network')
     implementation project(':gm-capacitor-alarma')
     implementation project(':gm-capacitor-archivos')
+    implementation project(':gm-capacitor-avisos')
     implementation project(':gm-capacitor-lector')
 
 }

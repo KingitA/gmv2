@@ -2,11 +2,15 @@
 // pantallas: arranca con la app, así un pedido que quedó a medio cargar sube solo al volver
 // la señal aunque la app se haya cerrado y nadie entre a ese pedido.
 
-import type { ItemOutbox, Runtime } from "@gm/core"
-import type { OpPedido } from "../datasets"
+import { uuidv4, type ItemOutbox, type Runtime } from "@gm/core"
+import { DS, type OpPedido, type PedidoVendedor } from "../datasets"
 import { almacenBorradores, type AlmacenBorradores, type Borrador } from "./borradores"
+import { borradorDeOperacion } from "./borrador-de-operacion"
+import type { ResultadoPedido } from "./cola"
+import type { AlmacenGuardados } from "./guardados"
+import { resguardoDe } from "./recuperacion"
 import {
-  comoPedidoNuevo, conCierre, conRechazo, conRespuesta, esEnVivo, firmaDe, hayQueBorrar, opsDe, planear,
+  comoPedidoNuevo, conCierre, conRechazo, conRespuesta, esEnVivo, firmaDe, hayQueBorrar, novedadDeOficina, opsDe, pedirEstado, planear,
   TIPO_DESCARTAR, TIPO_VIVO, VIVO_VACIO, type OpVivo, type ResultadoVivo,
 } from "./en-vivo"
 import { preciosAl } from "./precios"
@@ -18,10 +22,11 @@ export class PedidoEnVivo {
   private serie: Promise<unknown> = Promise.resolve()
   private reloj: ReturnType<typeof setTimeout> | null = null
 
-  constructor(private rt: Runtime, private almacen: AlmacenBorradores, private esperaMs = ESPERA_MS, private vigencia: () => string | null = () => preciosAl(rt)) {}
+  constructor(private rt: Runtime, private almacen: AlmacenBorradores, private guardados: AlmacenGuardados, private esperaMs = ESPERA_MS, private vigencia: () => string | null = () => preciosAl(rt)) {}
 
   iniciar() {
     this.rt.outbox.onAplicado((item) => this.alAplicar(item))
+    this.rt.replica.suscribir(DS.pedidos, () => this.programar())
     this.almacen.suscribir(() => this.programar())
     this.rt.outbox.suscribir(() => this.programar())
     this.rt.auth.suscribir(() => this.programar())
@@ -48,6 +53,7 @@ export class PedidoEnVivo {
     return this.enSerie(async () => {
       const uid = this.rt.auth.sesion?.user.id
       if (!uid) return
+      await this.almacen.cargar()
       await this.procesarRechazos(uid)
       for (const b of this.almacen.deUsuario(uid)) await this.subir(uid, b.clienteId)
     })
@@ -59,14 +65,7 @@ export class PedidoEnVivo {
       const b = this.almacen.de(uid, clienteId)
       if (!b) return
       const plan = planear(b, await this.rt.outbox.noEnviados(), this.vigencia())
-      if (plan.accion === "nada") return
-      if (plan.accion === "vaciar") {
-        await this.borrarDelServidor(b)
-        // Lo próximo que cargue es otro pedido: el anterior ya no existe
-        const actual = this.almacen.de(uid, clienteId)
-        if (actual?.localId === b.localId) await this.almacen.guardar(uid, comoPedidoNuevo(actual))
-        return
-      }
+      if (plan.accion === "nada") return this.buscarNovedades(uid, b)
       // La firma se anota ANTES de encolar: si la app muere en el medio no hay guardado en la
       // cola ni firma cerrada, y al volver a abrir se vuelve a planear
       const actual = this.almacen.de(uid, clienteId)
@@ -91,13 +90,53 @@ export class PedidoEnVivo {
     }
   }
 
-  /** Corre ANTES de que el guardado quede "enviado" (Outbox O9). */
+  /** El pedido ya está arriba: si la oficina le tocó algo, traerlo. */
+  private async buscarNovedades(uid: string, b: Borrador) {
+    if (!b.vivo?.pedidoId) return
+    const fila = await this.rt.replica.una<PedidoVendedor>(DS.pedidos, b.vivo.pedidoId).catch(() => null)
+    if (fila?.pedido.estado !== "en_venta") return
+    const renglones = fila.pedido.pedidos_detalle.filter((d) => !d.es_bonificado && Number(d.cantidad) > 0).map((d) => ({ articulo_id: d.articulo_id, cantidad: Number(d.cantidad) }))
+    const actual = this.almacen.de(uid, b.clienteId)
+    if (actual?.localId !== b.localId) return
+    const vista = novedadDeOficina(actual, await this.rt.outbox.noEnviados(), renglones)
+    if (!vista) return
+    await this.almacen.guardar(uid, { ...actual, vivo: { ...actual.vivo!, vista } })
+    await this.rt.outbox.encolar({ tipo: TIPO_VIVO, payload: pedirEstado(actual, this.vigencia()), etiqueta: `Pedido en curso · ${b.clienteNombre || "cliente"}` })
+  }
+
+  /** Corre ANTES de que la operación quede "enviada" (Outbox O9). */
   private async alAplicar(item: ItemOutbox) {
-    if (item.tipo !== TIPO_VIVO || !item.usuarioId) return
+    if (!item.usuarioId) return
+    if (item.tipo === "pedido.crear" || item.tipo === "pedido.editar") return this.guardarLoQueNoEntro(item)
+    if (item.tipo !== TIPO_VIVO) return
     const op = item.payload as OpVivo
     const quedan = opsDe(await this.rt.outbox.noEnviados(), op.local_id).some((o) => o.key !== item.key)
     const b = this.almacen.deUsuario(item.usuarioId).find((x) => x.localId === op.local_id)
     if (b && item.resultado) await this.almacen.guardar(item.usuarioId, conRespuesta(b, op, item.resultado as ResultadoVivo, quedan))
+  }
+
+  /** Pedido recibido: los artículos que el servidor no pudo cargar, o los de la oficina que no iban, quedan a la vista. */
+  private async guardarLoQueNoEntro(item: ItemOutbox) {
+    const p = item.payload as OpPedido
+    const r = (item.resultado ?? {}) as ResultadoPedido
+    const n = r.numero_pedido ? ` Nº ${r.numero_pedido}` : ""
+    const base = () => ({ ...borradorDeOperacion(p), localId: uuidv4(), pedidoId: null, numeroPedido: null, estadoPedido: null, condOriginal: null, vivo: null })
+    if (r.afuera?.length) {
+      const no = new Map(r.afuera.map((a) => [a.articulo_id, a.motivo]))
+      const b = base()
+      const items = b.items.filter((i) => no.has(i.articuloId)).map((i) => ({ ...i, detalleId: null, precioFijo: null }))
+      await this.guardados.agregar({
+        id: `resto:${p.local_id}`, uid: item.usuarioId!, clase: "resto", borrador: { ...b, items },
+        motivo: `El pedido${n} entró, pero sin: ${items.map((i) => `${i.art.descripcion} (${no.get(i.articuloId)!.replace(/\.$/, "").toLowerCase()})`).join(", ")}.`,
+      })
+    }
+    if (r.sacados?.length) {
+      await this.guardados.agregar({
+        id: `oficina:${p.local_id}`, uid: item.usuarioId!, clase: "oficina",
+        borrador: { ...base(), items: r.sacados.map((s) => ({ articuloId: s.articulo_id, cantidad: s.cantidad, art: { descripcion: s.descripcion || "Artículo", sku: null, unidades_por_bulto: null, imagen_url: null } })) },
+        motivo: `La oficina había agregado al pedido${n}: ${r.sacados.map((s) => `${s.descripcion || "un artículo"} (${s.cantidad})`).join(", ")}. No estaba en tu carrito y quedó afuera.`,
+      })
+    }
   }
 
   /** Un guardado rechazado se cuenta en el pedido (no queda como "operación rechazada" suelta). */
@@ -121,7 +160,7 @@ export class PedidoEnVivo {
     if (!hayQueBorrar(b.vivo, salieron)) return
     await this.rt.outbox.encolar({
       tipo: TIPO_DESCARTAR,
-      payload: { local_id: b.localId, pedido_id: b.vivo?.pedidoId ?? null, cliente_id: b.clienteId },
+      payload: { local_id: b.localId, pedido_id: b.vivo?.pedidoId ?? null, cliente_id: b.clienteId, explicito: true },
       etiqueta: `Descartar pedido en curso · ${b.clienteNombre || "cliente"}`,
     })
   }
@@ -140,17 +179,96 @@ export class PedidoEnVivo {
       }
       // Durable ANTES de soltar el borrador: si la app muere acá, el pedido ya está en la cola
       await this.rt.outbox.encolar({ tipo: op.tipo, payload, etiqueta: op.etiqueta })
-      await this.almacen.descartar(uid, clienteId)
+      await this.almacen.soltar(uid, clienteId)
     })
   }
 
-  /** Descartar el pedido en curso: también el "en_venta" que ya subió (sin señal queda en la cola). */
-  descartar(uid: string, clienteId: string): Promise<void> {
+  /**
+   * Descartar el pedido en curso (el vendedor lo confirmó): también el "en_venta" que ya subió.
+   * Primero queda en Descartados, después se borra. `pasoA` = lo cargado siguió en otro cliente.
+   */
+  descartar(uid: string, clienteId: string, pasoA = false): Promise<void> {
     return this.enSerie(async () => {
       const b = this.almacen.de(uid, clienteId)
+      if (b?.items.length && !pasoA) await this.aDescartados(uid, b)
       if (b && esEnVivo(b)) await this.borrarDelServidor(b)
-      await this.almacen.descartar(uid, clienteId)
+      await this.almacen.soltar(uid, clienteId)
     })
+  }
+
+  private aDescartados(uid: string, b: Borrador) {
+    return this.guardados.agregar({ id: `descartado:${b.localId}`, uid, clase: "descartado", borrador: b, motivo: "Lo descartaste." })
+  }
+
+  /** Vuelve a poner en el carrito un pedido guardado aparte. "ocupado" = ese cliente ya tiene otro en curso. */
+  recuperar(uid: string, id: string): Promise<"ok" | "ocupado" | "no_esta"> {
+    return this.enSerie(async () => {
+      const g = this.guardados.uno(uid, id)
+      if (!g) return "no_esta"
+      await this.almacen.cargar()
+      if (this.almacen.de(uid, g.borrador.clienteId)?.items.length) return "ocupado"
+      // El descartado se borró del servidor: vuelve como pedido nuevo. El recuperado sigue siendo el mismo.
+      await this.almacen.guardar(uid, g.clase === "recuperado" ? g.borrador : comoPedidoNuevo(g.borrador))
+      await this.guardados.quitar(uid, id)
+      return "ok"
+    })
+  }
+
+  /** "Entendido" en un aviso (lo que no entró / lo de la oficina): pasa a Descartados, no se borra. */
+  async visto(uid: string, id: string): Promise<void> {
+    const g = this.guardados.uno(uid, id)
+    if (!g) return
+    await this.guardados.agregar({ ...g, id: `visto:${g.id}`, clase: "descartado", at: undefined })
+    await this.guardados.quitar(uid, id)
+  }
+
+  /** Alta del cliente que el servidor rechazó (el pedido que la necesita no puede entrar sin ella). */
+  private async altaRechazada(clienteId: string) {
+    return (await this.rt.outbox.noEnviados()).find((o) => o.tipo === "cliente.crear" && o.estado === "rechazado" && (o.payload as { id?: string }).id === clienteId) ?? null
+  }
+
+  /** Reintentar un pedido que no se pudo enviar. Misma hora de captura: los precios son los que vio el vendedor. */
+  reintentar(op: ItemOutbox): Promise<boolean> {
+    return this.enSerie(async () => {
+      const p = op.payload as OpPedido
+      const alta = await this.altaRechazada(p.cliente_id)
+      if (alta) await this.rt.outbox.reencolar(alta.key)
+      const codigo = (op.resultado as { codigo?: string } | null)?.codigo
+      if (codigo !== "PEDIDO_ELIMINADO") return !!(await this.rt.outbox.reencolar(op.key))
+      // La oficina lo eliminó: va de nuevo, entero, como otro pedido
+      const { equipo: _e, pedido_vivo_id: _v, quitados: _q, sin_cambios: _s, ...resto } = p
+      const payload: OpPedido = {
+        ...resto, local_id: uuidv4(), pedido_id: null, confirmar: true,
+        items: p.items.map((i) => ({ ...i, detalle_id: null, precio_fijo: undefined })),
+        vista: { ...p.vista, numero_pedido: null, estado: null },
+      }
+      return !!(await this.rt.outbox.reencolar(op.key, { tipo: "pedido.crear", payload, conservarCaptura: true }))
+    })
+  }
+
+  /**
+   * Volver a abrir en el carrito un pedido confirmado que no entró (o que todavía no salió).
+   * "ocupado" = el cliente ya tiene otro a medio cargar; "enviando" = justo está saliendo.
+   */
+  async editar(uid: string, op: ItemOutbox): Promise<"ok" | "ocupado" | "enviando"> {
+    await this.almacen.cargar()
+    const p = op.payload as OpPedido
+    const previo = this.almacen.de(uid, p.cliente_id)
+    if (previo?.items.length && previo.localId !== p.local_id) return "ocupado"
+    let b = borradorDeOperacion(p)
+    const codigo = (op.resultado as { codigo?: string } | null)?.codigo
+    // La oficina lo eliminó o ya no se puede tocar: lo cargado sigue como pedido nuevo
+    if (codigo === "PEDIDO_ELIMINADO" || (codigo === "PEDIDO_CERRADO" && !!p.en_vivo)) b = { ...comoPedidoNuevo(b), pedidoId: null, estadoPedido: null, condOriginal: null }
+    const alta = await this.altaRechazada(p.cliente_id)
+    if (alta) {
+      const d = alta.payload as Record<string, unknown>
+      const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "")
+      b = { ...b, vivo: null, prospecto: { combos: [], datos: d, ficha: {
+        lista_precio_id: s("lista_precio_id"), metodo_facturacion: s("metodo_facturacion"), lista_limpieza_id: s("lista_limpieza_id"), metodo_limpieza: s("metodo_limpieza"),
+        lista_perf0_id: s("lista_perf0_id"), metodo_perf0: s("metodo_perf0"), lista_perf_plus_id: s("lista_perf_plus_id"), metodo_perf_plus: s("metodo_perf_plus"),
+      } } }
+    }
+    return (await this.reabrir(uid, b, op.key)) ? "ok" : "enviando"
   }
 
   /** El pedido del servidor ya no está: lo cargado sigue como pedido nuevo. */
@@ -173,7 +291,7 @@ export class PedidoEnVivo {
       // quedan los dos y el servidor los une por local_id — nunca se pierde ni se duplica.
       await this.almacen.guardar(uid, b)
       if (await this.rt.outbox.retirar(key)) return true
-      await this.almacen.descartar(uid, b.clienteId)
+      await this.almacen.soltar(uid, b.clienteId)
       return false
     })
   }
@@ -181,8 +299,14 @@ export class PedidoEnVivo {
   /** Descartar un pedido confirmado que no salió (o que fue rechazado): con él, el "en_venta" que había subido. */
   descartarConfirmado(op: ItemOutbox): Promise<boolean> {
     return this.enSerie(async () => {
-      if (!(await this.rt.outbox.retirar(op.key))) return false
       const p = op.payload as OpPedido
+      const uid = op.usuarioId ?? ""
+      const b = borradorDeOperacion(p)
+      await this.aDescartados(uid, b)
+      if (!(await this.rt.outbox.retirar(op.key))) {
+        await this.guardados.quitar(uid, `descartado:${b.localId}`)
+        return false
+      }
       const codigo = (op.resultado as { codigo?: string } | null)?.codigo
       if (p.en_vivo && codigo !== "PEDIDO_ELIMINADO" && codigo !== "PEDIDO_CERRADO") {
         await this.borrarDelServidor({ localId: p.local_id, clienteId: p.cliente_id, clienteNombre: p.vista.cliente_nombre, vivo: p.equipo ? { ...VIVO_VACIO, ...p.equipo } : null })
@@ -197,7 +321,7 @@ const servicios = new WeakMap<Runtime, PedidoEnVivo>()
 export function pedidoEnVivo(rt: Runtime): PedidoEnVivo {
   let s = servicios.get(rt)
   if (!s) {
-    servicios.set(rt, (s = new PedidoEnVivo(rt, almacenBorradores(rt))))
+    servicios.set(rt, (s = new PedidoEnVivo(rt, almacenBorradores(rt), resguardoDe(rt).guardados)))
     s.iniciar()
   }
   return s

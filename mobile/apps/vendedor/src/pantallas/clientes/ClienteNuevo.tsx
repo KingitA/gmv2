@@ -213,6 +213,8 @@ function FormLocalidad({ zonas, onCreada, onCerrar }: { zonas: Array<{ id: strin
 export interface ModoProspecto {
   clienteId: string
   ficha: FichaListas
+  /** Alta rechazada que se corrige: lo que ya se había cargado */
+  datos?: Record<string, unknown>
   alGuardar: (nombre: string) => Promise<void>
   /** CUIT de un cliente que ya está en la cartera: el pedido armado pasa a ese cliente */
   pasarA: (clienteId: string) => Promise<void>
@@ -239,9 +241,12 @@ function faltanDatos(f: Record<string, string>, ficha: FichaListas): string | nu
   return null
 }
 
+const CAMPOS_ALTA = ["razon_social", "nombre", "cuit", "condicion_iva", "condicion_entrega", "direccion", "localidad_id", "telefono", "mail", "vendedor_id", "codigo_postal"] as const
+
 export function ClienteNuevo({ prospecto }: { prospecto?: ModoProspecto } = {}) {
   const navigate = useNavigate()
   const encolar = useEncolar()
+  const rt = useRuntime()
   const cat = useCatalogosFicha()
   const { clientes } = useClientes()
   const { toast, mostrar } = useToast()
@@ -260,9 +265,11 @@ export function ClienteNuevo({ prospecto }: { prospecto?: ModoProspecto } = {}) 
     mail: "",
     vendedor_id: "",
     codigo_postal: "",
+    // Alta rechazada que se corrige: abre con lo que ya se había cargado
+    ...Object.fromEntries(CAMPOS_ALTA.filter((k) => typeof prospecto?.datos?.[k] === "string").map((k) => [k, prospecto!.datos![k] as string])),
   })
   // Condición y forma de pago (contado / CC N días / anticipado · efectivo / transferencia / cheque)
-  const [cond, setCond] = useState<CondicionPago>(CONDICION_VACIA)
+  const [cond, setCond] = useState<CondicionPago>(() => (prospecto?.datos ? normalizarCondicion(prospecto.datos) : CONDICION_VACIA))
   // Lista y método, general o por segmento (como la ficha del ERP)
   const [ficha, setFicha] = useState<FichaListas>(() => prospecto?.ficha ?? {
     lista_precio_id: "", metodo_facturacion: "Factura",
@@ -349,9 +356,9 @@ export function ClienteNuevo({ prospecto }: { prospecto?: ModoProspecto } = {}) 
       const nombre = f.nombre.trim() || f.razon_social.trim()
       // Condición nueva + el texto viejo equivalente (lo leen las APK y pantallas viejas)
       const condicion = normalizarCondicion(cond)
-      await encolar(
-        "cliente.crear",
-        {
+      // Corrigiendo un alta que el servidor rechazó: se reemplaza en el mismo paso y en su lugar de la fila
+      const rechazada = rt.outbox.noEnviadosSync.find((o) => o.tipo === "cliente.crear" && o.estado === "rechazado" && (o.payload as { id?: string }).id === id)
+      const alta = {
           ...f,
           ...listasYMetodos,
           ...condicion,
@@ -363,9 +370,9 @@ export function ClienteNuevo({ prospecto }: { prospecto?: ModoProspecto } = {}) 
           localidad: localidades.find((l) => l.id === f.localidad_id)?.nombre || null,
           vendedor_id: viajante?.id ?? f.vendedor_id,
           lista_precio_id,
-        },
-        `Cliente nuevo: ${nombre}`,
-      )
+      }
+      const etiqueta = `Cliente nuevo: ${nombre}`
+      if (!(rechazada && (await rt.outbox.reencolar(rechazada.key, { payload: alta, etiqueta })))) await encolar("cliente.crear", alta, etiqueta)
       if (prospecto) {
         await prospecto.alGuardar(nombre)
         return

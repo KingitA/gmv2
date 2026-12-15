@@ -178,9 +178,9 @@ export function DatosClienteNuevo() {
     let destino = almacen.de(uid, clienteId) ?? nuevoBorrador(clienteId, "")
     for (const it of p.borrador.items) destino = conArticulo(destino, { ...it, detalleId: null, precioFijo: null })
     await almacen.guardar(uid, { ...destino, obs: destino.obs || p.borrador.obs })
-    await p.descartar()
+    await p.descartar(true)
     navigate(`/pedido/nuevo/${clienteId}/carrito`, { replace: true })
   }
 
-  return <ClienteNuevo prospecto={{ clienteId: p.clienteId, ficha: prospecto.ficha, alGuardar, pasarA }} />
+  return <ClienteNuevo prospecto={{ clienteId: p.clienteId, ficha: prospecto.ficha, datos: prospecto.datos, alGuardar, pasarA }} />
 }

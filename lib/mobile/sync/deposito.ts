@@ -12,6 +12,7 @@
 
 import { cargarTiposArticulo } from "@/lib/catalogos/tipos-articulo"
 import { enTandas, porTandas } from "@/lib/deposito/cola"
+import { comoLoVeElDeposito } from "@/lib/deposito/en-venta"
 import { ESTADOS_PREPARABLES } from "@/lib/deposito/picking"
 import { cargarOrdenesPendientes } from "@/lib/deposito/recepciones"
 import { idsClientesEmpleados } from "@/lib/personal/empleados"
@@ -41,7 +42,7 @@ const DETALLE_COLS =
  * 53.867 renglones = 21 MB (1.267 "impreso" que vienen desde abril): no entra en una
  * respuesta (Vercel corta en 4,5 MB) ni tiene sentido llevarla en el bolsillo.
  * Se replican, con todos sus renglones:
- *   - todos los `pendiente` y `en_preparacion`
+ *   - todos los `pendiente`, `en_preparacion` y `en_venta` (15/12/2026: el vendedor lo está cargando)
  *   - los `impreso` creados en los últimos DIAS_IMPRESO días
  *   - cualquier pedido con un picking empezado (sesión EN_PROGRESO), tenga la edad que tenga
  */
@@ -81,7 +82,7 @@ export async function cargarPedidosDeposito(supabase: any, ids?: string[]): Prom
   const corte = new Date(Date.now() - DIAS_IMPRESO * 86_400_000).toISOString()
   const enCurso = await idsConPickingEnCurso(supabase)
   const alcance = (q: any) => {
-    const partes = ["estado.in.(pendiente,en_preparacion)", `and(estado.eq.impreso,created_at.gte.${corte})`]
+    const partes = ["estado.in.(pendiente,en_preparacion,en_venta)", `and(estado.eq.impreso,created_at.gte.${corte})`]
     if (enCurso.length) partes.push(`id.in.(${enCurso.join(",")})`)
     return q.in("estado", ESTADOS_PREPARABLES).or(partes.join(","))
   }
@@ -123,7 +124,8 @@ export async function cargarPedidosDeposito(supabase: any, ids?: string[]): Prom
     porPedido.set(d.pedido_id, l)
   }
 
-  return pedidos.map((p) => {
+  // Un "en_venta" recién empezado, todavía sin artículos, no es para preparar
+  return pedidos.filter((p) => p.estado !== "en_venta" || porPedido.has(p.id)).map((p) => {
     const preparadores: Record<string, { usuario_id: string | null; usuario_nombre: string }> = {}
     const detalle = (porPedido.get(p.id) || []).map((d: any) => {
       const pr = porRenglon.get(d.id)
@@ -131,7 +133,7 @@ export async function cargarPedidosDeposito(supabase: any, ids?: string[]): Prom
       const { lista_precio_id, pedido_id: _pedido, ...resto } = d
       return { ...resto, excluye_bonif: !!especialId && lista_precio_id === especialId }
     })
-    return { ...p, pedidos_detalle: detalle, preparadores }
+    return { ...comoLoVeElDeposito({ ...p, pedidos_detalle: detalle }), preparadores } as FilaReplica
   })
 }
 
@@ -142,7 +144,8 @@ const depositoPedidos: DatasetDef = {
   requiereLogDe: ["pedidos"], // trigger de 20260919_mobile_deposito.sql
   // v2 (20/10/2026): bonif_merc_origen / bonif_merc_pct para calcular la mercadería por cupo
   // en el equipo. Al ser delta, sin subir la versión los equipos con cursor no las recibirían.
-  version: 2,
+  // v3 (15/12/2026): entran los "en_venta" que ya existían.
+  version: 3,
   cargar: (ctx, ids) => cargarPedidosDeposito(ctx.supabase, ids),
 }
 

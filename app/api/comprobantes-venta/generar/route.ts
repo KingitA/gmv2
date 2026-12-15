@@ -144,6 +144,14 @@ async function generarPedido(body: any, auth: { user: { id: string } }) {
       return NextResponse.json({ error: "Pedido no encontrado" }, { status: 404 })
     }
 
+    // ─── Guard: el vendedor todavía lo está cargando (Juan 15/12/2026) ───
+    if (pedido.estado === "en_venta") {
+      return NextResponse.json({
+        error: "El vendedor todavía está cargando este pedido: se puede facturar cuando lo confirme.",
+        error_code: "PEDIDO_EN_VENTA",
+      }, { status: 409 })
+    }
+
     // ─── Guard: el pedido ya tiene comprobantes vigentes → no regenerar ───
     // Evita la doble emisión por doble click / UI desactualizada. Para volver
     // a generar hay que anular los comprobantes existentes primero.

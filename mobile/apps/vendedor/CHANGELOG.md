@@ -3,6 +3,10 @@
 Formato: una sección por versión publicada (la agrega `npm run build:apks` con el
 texto de `--notas`). Más nueva arriba.
 
+## v0.4.24 (versionCode 33) — 2026-12-15
+
+- Ningún pedido se pierde: lo que no entra queda entero en el teléfono, con el motivo y para reintentar. Descartados recuperables 15 días. Aviso cuando vuelve internet.
+
 ## v0.4.23 (versionCode 32) — 2026-12-15
 
 - El pedido se ve en la oficina a medida que lo cargas. Sin senal queda guardado y sube solo cuando vuelve.

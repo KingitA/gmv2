@@ -214,15 +214,50 @@ contestó), así lo acumulado sin señal sale en segundos y no en "hasta 5 min".
 ya llegó a 30 fallos de servidor respeta el backoff aunque se fuerce (O10). **O11**
 (15/12/2026): `reemplazar()` / `retirarSinSalir()` cambian o sacan una operación SOLO si nunca
 se intentó enviar (`salio`); conserva el lugar en la fila y toma clave nueva. Es lo que agrupa
-los guardados del pedido en vivo.
+los guardados del pedido en vivo. **O12** carriles (`ctx.grupoDe`, solo vendedor: cliente): el
+FIFO vale dentro del carril; uno trabado no frena a los demás. Siempre de a uno. Dos cortes de
+red seguidos cortan la pasada; apenas una entra, las cortadas por red salen sin esperar su
+backoff. **O13** un 200 que no dice "aplicado"/"duplicado" (portal de WiFi) es transitorio.
+**O14** lo aplicado se compara con lo mandado (`ctx.verificar`) antes de darla por enviada; si
+falta algo se reenvía con clave nueva (2 veces) y después queda "rechazada" (`INCOMPLETO`).
+Chofer y depósito no pasan `cola`: siguen con una sola fila.
 
 > **Pedido en vivo (vendedor 0.4.23, 15/12/2026).** Al primer artículo la app encola
 > `pedido.en_vivo` y el pedido nace "en_venta" en el ERP; cada cambio viaja por renglón (cantidad
 > absoluta) y a lo sumo hay un guardado que ya salió y uno sin salir. Confirmar es el
-> `pedido.crear` de siempre, con `en_vivo: true` + `quitados`/`previa`/`sin_cambios`: el servidor
-> fusiona y no toca lo que cargó la oficina. Descartar o vaciar = `pedido.descartar_vivo` (solo
-> borra "en_venta"). Reglas en `apps/vendedor/src/datos/en-vivo.ts` y `lib/pedidos/carrito-vivo.ts`;
+> `pedido.crear` de siempre, con `en_vivo: true` + `quitados`/`sin_cambios`. **Manda la app**
+> (desde 0.4.24): el pedido queda igual al carrito; lo que agregó la oficina baja al carrito con
+> aviso, y si se confirmó sin verlo se saca y se le cuenta al vendedor (`sacados`). Solo
+> `pedido.descartar_vivo` con `explicito: true` borra (solo "en_venta"); un carrito vacío no se
+> manda y el servidor rechaza un guardado que vacíe el pedido (`CARRITO_VACIO`). Reglas en `apps/vendedor/src/datos/en-vivo.ts` y `lib/pedidos/carrito-vivo.ts`;
 > pruebas de punta a punta en `packages/core/test/pedido-en-vivo.test.ts`.
+
+#### Un pedido nunca se pierde (vendedor 0.4.24, 15/12/2026) — requisito n.º 1 de Juan
+
+Invariante: el pedido está **entero y confirmado en el servidor, o entero en el equipo**. Nunca
+ninguno, nunca a medias sin avisar. No relajar ninguna de estas reglas:
+
+- **Se suelta recién con la prueba**: `verificar` (`apps/vendedor/src/datos/cola.ts`) compara
+  artículos, cantidades y `confirmado` contra lo que el servidor dice tener (O14). El servidor
+  cambia el estado a lo ÚLTIMO (`confirmarPedidoVendedor`): cortado a la mitad sigue "en_venta".
+- **Un rechazo no borra**: queda en Mis pedidos con motivo, Reintentar y Editar. Es `protegida`:
+  ningún botón genérico ni el tiempo la descartan. Un artículo que no entra no frena a los demás
+  (`acepta_parcial` → `afuera`): queda como pedido aparte con el motivo.
+- **Segunda copia** (`datos/respaldo.ts`): carritos, pedidos confirmados, altas de cliente,
+  descartes y Descartados, un archivo cada uno en `files/respaldo` (plugin GmArchivos: temporal +
+  fsync + rename). `datos/recuperacion.ts` repone lo que falte ANTES de la primera pantalla y del
+  primer envío, con la misma clave (no duplica). Los cobros NO tienen segunda copia.
+- **Base que no abre**: 3 intentos y después una base nueva (`abrirBaseDeLaApp`), recordada.
+- **No se pudo guardar**: `datos/escritor.ts` reintenta y tapa la pantalla con el aviso.
+- **Descartar** pide confirmación y queda 15 días en Descartados (`datos/guardados.ts`).
+
+#### Aviso de que volvió internet (vendedor 0.4.24)
+
+Plugin `packages/capacitor-avisos` (WorkManager, sin Firebase). Con algo en la cola hay UN trabajo
+con condición "hay conexión"; con la cola vacía se cancela. Espera 60 s (y 45 s más si el proceso
+vive, porque puede estar enviando sola) y avisa una vez; vuelve a avisar recién después de abrir
+la app. Sobrevive a sacarla de recientes y a reiniciar. No sobrevive a "Forzar detención" ni,
+en algunas marcas, al ahorro de batería agresivo: el aviso llega tarde o no llega, el pedido sigue.
 
 > **Por qué existe O10.** Del 18/09 al 20/10/2026 una recepción "faltante" del NuStar falló
 > 1.156 veces (la base rechazaba el valor, ver §17 "v0.3.0") y se reenviaba **cada 15 s**

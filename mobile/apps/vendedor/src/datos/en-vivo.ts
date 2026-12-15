@@ -11,8 +11,11 @@
 //      el estado más nuevo (Outbox.reemplazar). Cien toques sin señal = un solo envío.
 //  V4. La confirmación y el descarte van DETRÁS en la misma fila FIFO, y los guardados que no
 //      salieron se retiran antes: un guardado viejo nunca llega después de confirmar.
-//  V5. Lo que el servidor devuelve se fusiona de a tres (lo que esperaba / lo que hay / lo que
-//      tengo): lo que cambió la oficina aparece, lo que el vendedor tocó después no se pisa.
+//  V5. MANDA LA APP (Juan, 15/12/2026: "el responsable del pedido es el usuario de la app").
+//      Lo que AGREGA la oficina aparece en el carrito (el vendedor lo puede sacar). Lo que la
+//      oficina saca o cambia NO toca el carrito: se avisa y vuelve a subir lo del vendedor.
+//  V6. Un carrito vacío NO sube nunca: puede ser un accidente. Borrar el pedido del servidor es
+//      solo con "Descartar".
 //
 // Funciones PURAS: tests en packages/core/test/pedido-en-vivo.test.ts. El servicio que las
 // ejecuta (fuera de las pantallas, también al abrir la app) es en-vivo-servicio.ts.
@@ -43,6 +46,12 @@ export interface EstadoVivo {
   aviso: { codigo: CodigoAviso; mensaje: string } | null
   /** Artículos que la oficina no ve porque les falta lista, método o precio */
   sinCotizar: string[]
+  /** Firma que ya se volvió a mandar tras un cambio de la oficina: se insiste una vez, no en bucle */
+  insistida?: string | null
+  /** Cambio de la oficina visto en la réplica por el que ya se pidió el pedido (ver novedadDeOficina) */
+  vista?: string | null
+  /** Salió un guardado y no se sabe si llegó: puede haber un "en_venta" aunque pedidoId sea null */
+  incierto?: boolean
 }
 
 export const VIVO_VACIO: EstadoVivo = {
@@ -128,8 +137,6 @@ export type PlanVivo =
   | { accion: "nada" }
   /** No hay diferencias con el servidor: solo se anota que este estado ya está arriba */
   | { accion: "al_dia"; cerrar: boolean }
-  /** El carrito quedó vacío: no se deja un pedido colgado en el servidor */
-  | { accion: "vaciar" }
   /** Los cambios se deshicieron antes de salir: el guardado pendiente sobra */
   | { accion: "retirar"; key: string }
   | { accion: "encolar"; payload: OpVivo }
@@ -139,7 +146,7 @@ export function planear(b: Borrador, opsCola: ItemOutbox[], preciosAl: string | 
   if (!esEnVivo(b) || detenido(b.vivo)) return { accion: "nada" }
   const v = b.vivo ?? VIVO_VACIO
   const ops = opsDe(opsCola, b.localId)
-  if (!b.items.length) return v.pedidoId || ops.length ? { accion: "vaciar" } : { accion: "nada" }
+  if (!b.items.length) return { accion: "nada" } // V6
   const firma = firmaDe(b)
   if (firma === v.firma && (ops.length > 0 || v.firmaCerrada === firma)) return { accion: "nada" }
 
@@ -149,6 +156,8 @@ export function planear(b: Borrador, opsCola: ItemOutbox[], preciosAl: string | 
   const antes = pisar ? ops.slice(0, -1) : ops
 
   const base = esperado(v.servidor, antes)
+  // No se sabe si lo último llegó: va todo el carrito de nuevo (son cantidades finales, repetir no duplica)
+  if (v.incierto) for (const id of base.keys()) base.set(id, -1)
   const cambios: OpVivo["cambios"] = []
   for (const i of b.items) if (base.get(i.articuloId) !== i.cantidad) cambios.push({ articulo_id: i.articuloId, cantidad: i.cantidad, ...(i.detalleId ? { detalle_id: i.detalleId } : {}) })
   const enCarrito = new Set(b.items.map((i) => i.articuloId))
@@ -185,39 +194,43 @@ export function conRespuesta(b: Borrador, op: OpVivo, r: ResultadoVivo, quedanOp
   const afuera = new Set(r.sin_cotizar ?? [])
 
   let items = b.items
-  let deOficina = 0
+  const agrego: string[] = []
+  const toco: string[] = []
   for (const id of new Set([...pensado.keys(), ...real.keys()])) {
     const hay = real.get(id)?.cantidad ?? 0
-    const pense = pensado.get(id) ?? 0
-    if (hay === pense || (hay === 0 && afuera.has(id))) continue
-    // Lo cambió la oficina. Si el vendedor lo tocó después del guardado, vale lo del vendedor.
+    if (hay === (pensado.get(id) ?? 0) || (hay === 0 && afuera.has(id))) continue
     const tengo = items.find((i) => i.articuloId === id)
-    if ((tengo?.cantidad ?? 0) !== pense) continue
-    deOficina++
-    const x = real.get(id)
-    if (!x) items = items.filter((i) => i.articuloId !== id)
-    else if (tengo) items = items.map((i) => (i.articuloId === id ? { ...i, cantidad: x.cantidad } : i))
-    else items = [...items, itemDeRenglon(x)]
+    // V5: lo nuevo entra al carrito; si el vendedor ya lo había cargado o sacado, vale lo suyo
+    if (!tengo) {
+      if (pensado.has(id)) continue
+      const x = real.get(id)!
+      items = [...items, itemDeRenglon(x)]
+      agrego.push(`${x.descripcion || "un artículo"} (${x.cantidad})`)
+    } else if (tengo.cantidad !== hay) toco.push(hay ? `cambió ${tengo.art.descripcion} a ${hay}: en tu carrito sigue en ${tengo.cantidad}` : `sacó ${tengo.art.descripcion}: en tu carrito sigue`)
   }
   items = items.map((i) => { const d = real.get(i.articuloId)?.detalle_id; return d && d !== i.detalleId ? { ...i, detalleId: d } : i })
 
   const pedidoId = r.pedido_id ?? v.pedidoId
-  const aviso = deOficina
-    ? { codigo: "OFICINA" as const, mensaje: `La oficina cambió ${deOficina === 1 ? "un artículo" : `${deOficina} artículos`} de este pedido: ya está${deOficina === 1 ? "" : "n"} en el carrito.` }
+  const novedades = [...(agrego.length ? [`agregó ${agrego.join(", ")}: ya está en el carrito, sacalo si no va`] : []), ...toco]
+  const aviso = novedades.length
+    ? { codigo: "OFICINA" as const, mensaje: `La oficina ${novedades.join(". También ")}.` }
     : v.aviso?.codigo === "ERROR" ? null : v.aviso
+  // Lo que la oficina sacó o cambió vuelve a subir como lo tiene el vendedor (una vez por estado)
+  const insistir = toco.length > 0 && v.insistida !== v.firma
   const nuevo: Borrador = {
     ...b, items, numeroPedido: r.numero_pedido ?? b.numeroPedido,
     vivo: {
-      ...v, pedidoId, numero: r.numero_pedido ?? v.numero,
+      ...v, incierto: false, pedidoId, numero: r.numero_pedido ?? v.numero,
       servidor: Object.fromEntries([...real].map(([id, x]) => [id, x.cantidad])),
       // Sin pedido creado (todo sin cotizar) el servidor no guardó condiciones ni observaciones
       cond: pedidoId ? op.cond : null,
       obs: pedidoId ? (op.observaciones !== undefined ? op.observaciones || "" : v.obs) : "",
-      firmaCerrada: quedanOps ? v.firmaCerrada : v.firma, aviso, sinCotizar: [...afuera],
+      firmaCerrada: quedanOps ? v.firmaCerrada : insistir ? null : v.firma, aviso, sinCotizar: [...afuera],
+      insistida: insistir ? v.firma : v.insistida ?? null,
     },
   }
   // Si lo único distinto es lo que trajo la oficina, el borrador ya está al día
-  if (deOficina && !quedanOps && firmaDe(b) === v.firma) nuevo.vivo = { ...nuevo.vivo!, firma: firmaDe(nuevo), firmaCerrada: firmaDe(nuevo) }
+  if (agrego.length && !toco.length && !quedanOps && firmaDe(b) === v.firma) nuevo.vivo = { ...nuevo.vivo!, firma: firmaDe(nuevo), firmaCerrada: firmaDe(nuevo) }
   return nuevo
 }
 
@@ -225,6 +238,25 @@ const itemDeRenglon = (x: ResultadoVivo["renglones"][number]): ItemBorrador => (
   articuloId: x.articulo_id, cantidad: x.cantidad, detalleId: x.detalle_id,
   art: { descripcion: x.descripcion || "Artículo", sku: x.sku, unidades_por_bulto: x.unidades_por_bulto, imagen_url: x.imagen_url },
 })
+
+/**
+ * ¿La oficina tocó el pedido mientras el equipo no mandaba nada? La réplica de "Mis pedidos"
+ * avisa; el dato bueno se pide con un guardado sin cambios (la réplica puede venir atrasada, así
+ * que nunca se usa para tocar el carrito). Devuelve la firma de lo visto, o null.
+ */
+export function novedadDeOficina(b: Borrador, opsCola: ItemOutbox[], enReplica: Array<{ articulo_id: string; cantidad: number }> | null): string | null {
+  const v = b.vivo
+  if (!enReplica || !v?.pedidoId || !b.items.length || !esEnVivo(b) || detenido(v) || opsDe(opsCola, b.localId).length || v.firmaCerrada !== firmaDe(b)) return null
+  const hay = new Map(enReplica.map((r) => [r.articulo_id, r.cantidad]))
+  const igual = hay.size === Object.keys(v.servidor).length && [...hay].every(([id, c]) => v.servidor[id] === c)
+  if (igual) return null
+  const firma = JSON.stringify([...hay].sort(([x], [y]) => x.localeCompare(y)))
+  return firma === v.vista ? null : firma
+}
+
+/** Guardado sin cambios: solo trae cómo está el pedido en el servidor. */
+export const pedirEstado = (b: Borrador, preciosAl: string | null): OpVivo =>
+  ({ local_id: b.localId, pedido_id: b.vivo!.pedidoId, cliente_id: b.clienteId, cambios: [], cond: b.vivo!.cond ?? condParaServidor(b.cond), cond_cambio: false, precios_al: preciosAl })
 
 /** Un guardado fue rechazado. El carrito no se toca nunca; si el pedido ya no está en venta, se deja de subir. */
 export function conRechazo(b: Borrador, codigo: string | undefined, mensaje: string): Borrador {
@@ -240,12 +272,12 @@ export const comoPedidoNuevo = (b: Borrador): Borrador =>
 // ─── Confirmar ───────────────────────────────────────────────────────────────
 
 /** Foto de lo que el servidor tenía al confirmar: si se vuelve a editar sin que haya salido, se retoma desde acá. */
-export type FotoVivo = Pick<EstadoVivo, "pedidoId" | "numero" | "servidor" | "cond" | "obs">
+export type FotoVivo = Pick<EstadoVivo, "pedidoId" | "numero" | "servidor" | "cond" | "obs" | "incierto">
 
 /**
- * Completa la confirmación para que el servidor fusione en vez de pisar. `salieron` = los
- * guardados que ya salieron y no contestaron: no se sabe cómo quedó lo que tocan, así que en
- * esos artículos vale lo del equipo.
+ * Completa la confirmación de un pedido que se fue subiendo. El servidor lo deja igual al carrito
+ * (V5). `salieron` = los guardados que ya salieron y no contestaron; `quitados` = lo que el
+ * vendedor conocía y no va (lo demás que haya allá es novedad de la oficina y se le cuenta).
  */
 export function conCierre(payload: OpPedido, b: Borrador, salieron: ItemOutbox[]): OpPedido {
   const v = b.vivo ?? VIVO_VACIO
@@ -256,13 +288,13 @@ export function conCierre(payload: OpPedido, b: Borrador, salieron: ItemOutbox[]
   const foto: FotoVivo = {
     pedidoId: v.pedidoId, numero: v.numero, servidor: Object.fromEntries(esperado(v.servidor, salieron)),
     cond: conds.length ? conds[conds.length - 1]! : v.cond, obs: v.obs,
+    ...(salieron.length || v.incierto ? { incierto: true } : {}),
   }
   return {
     ...payload,
     en_vivo: true,
     pedido_vivo_id: v.pedidoId,
     cond: condConBajas(cond, [v.cond, ...conds]),
-    items: payload.items.map((i) => (i.articulo_id in v.servidor && !inciertos.has(i.articulo_id) ? { ...i, previa: v.servidor[i.articulo_id]! } : i)),
     quitados: [...new Set([...Object.keys(v.servidor), ...inciertos])].filter((id) => !enCarrito.has(id)),
     sin_cambios: {
       cond: !!v.pedidoId && !salieron.some((o) => (o.payload as OpVivo).cond_cambio) && mismaCond(cond, v.cond),
@@ -274,7 +306,7 @@ export function conCierre(payload: OpPedido, b: Borrador, salieron: ItemOutbox[]
 
 /** ¿Hay algo en el servidor para borrar si se descarta? (lo que ya tomó la oficina no es del vendedor) */
 export const hayQueBorrar = (v: FotoVivo | EstadoVivo | null | undefined, salieron: ItemOutbox[]) =>
-  !(v && "aviso" in v && detenido(v)) && (!!v?.pedidoId || salieron.length > 0)
+  !(v && "aviso" in v && detenido(v)) && (!!v?.pedidoId || !!v?.incierto || salieron.length > 0)
 
 // ─── Lo que ve el vendedor ───────────────────────────────────────────────────
 

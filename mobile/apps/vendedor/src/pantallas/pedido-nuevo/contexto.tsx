@@ -72,7 +72,8 @@ export interface PedidoEnCurso {
   /** Viaje del calendario para el que se levanta (null = pedido suelto, lo asigna la oficina) */
   setViaje(v: { id: string; nombre: string; fecha: string } | null): void
   /** Descarta lo cargado; si ya había subido "en venta", también lo borra de la oficina */
-  descartar(): Promise<void>
+  /** `pasoA`: lo cargado siguió en otro cliente (no va a Descartados) */
+  descartar(pasoA?: boolean): Promise<void>
   /** Encola la confirmación (detrás de lo que ya subió) y suelta el borrador */
   confirmar(op: { tipo: string; payload: OpPedido; etiqueta: string }): Promise<void>
   /** Reemplaza el borrador entero (retomar un pedido del servidor / uno pendiente de enviar) */
@@ -123,7 +124,7 @@ export function ProveedorPedido({ clienteId, children }: { clienteId: string; ch
   const rt = useRuntime()
   const uid = useSesion().sesion?.user.id ?? ""
   // Descartar y confirmar pasan por el servicio del pedido en vivo: se ordenan con lo que ya subió
-  const descartar = useCallback(() => (uid ? pedidoEnVivo(rt).descartar(uid, clienteId) : Promise.resolve()), [rt, uid, clienteId])
+  const descartar = useCallback((pasoA = false) => (uid ? pedidoEnVivo(rt).descartar(uid, clienteId, pasoA) : Promise.resolve()), [rt, uid, clienteId])
   const confirmar = useCallback((op: { tipo: string; payload: OpPedido; etiqueta: string }) => pedidoEnVivo(rt).confirmar(uid, clienteId, op), [rt, uid, clienteId])
   // Venta a cliente nuevo: el cliente todavía no existe (ni en la cartera ni encolado)
   const prospecto = !clienteCartera ? borrador?.prospecto ?? null : null

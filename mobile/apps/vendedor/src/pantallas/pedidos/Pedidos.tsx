@@ -7,6 +7,7 @@ import { useBorradores, type Borrador } from "../../datos/borradores"
 import { usePedidos, useRefrescarAlEntrar } from "../../datos/hooks"
 import { sinLosQueSeEstanCargando, type PedidoVista } from "../../datos/overlay"
 import { TextoSubida } from "../pedido-nuevo/EstadoSubida"
+import { GuardadosParaVer, PedidosNoEnviados, useGuardadosPedido } from "../../ui-guardado"
 import { BadgeEstado, fechaAR, formatCurrency, Pantalla, SinEnviar } from "../../ui"
 
 // Mis pedidos (= app/vendedor/pedidos/page.tsx). El filtro ?estado= que la web resolvía en
@@ -27,8 +28,7 @@ type Fila = { tipo: "borrador"; clave: string; b: Borrador } | { tipo: "pedido";
 
 const ALTO = 92
 const ALTO_CON_AVISO = 120
-const ALTO_RECHAZADO = 140
-const altoDe = (f: Fila) => (f.tipo === "borrador" ? ALTO : f.p.local?.estado === "rechazado" ? ALTO_RECHAZADO : f.p.local || f.p.cambios ? ALTO_CON_AVISO : ALTO)
+const altoDe = (f: Fila) => (f.tipo === "borrador" ? ALTO : f.p.local || f.p.cambios ? ALTO_CON_AVISO : ALTO)
 
 export function Pedidos() {
   const navigate = useNavigate()
@@ -36,10 +36,13 @@ export function Pedidos() {
   const { pedidos, cargando } = usePedidos()
   const borradores = useBorradores()
   useRefrescarAlEntrar(DS.pedidos)
+  const guardados = useGuardadosPedido()
+  const descartados = guardados.filter((g) => g.clase === "descartado").length
 
   const filas = useMemo<Fila[]>(() => {
     const medio = borradores.filter((b) => b.items.length > 0).map((b): Fila => ({ tipo: "borrador", clave: `borrador:${b.clienteId}`, b }))
-    const visibles = sinLosQueSeEstanCargando(pedidos, borradores.filter((b) => b.items.length > 0))
+    // (los que no entraron ya están arriba, con Reintentar y Editar)
+    const visibles = sinLosQueSeEstanCargando(pedidos.filter((p) => p.local?.estado !== "rechazado"), borradores.filter((b) => b.items.length > 0))
     const lista = (estado ? visibles.filter((p) => p.estado === estado) : visibles).map((p): Fila => ({ tipo: "pedido", clave: p.id, p }))
     return [...medio, ...lista]
   }, [borradores, pedidos, estado])
@@ -71,6 +74,14 @@ export function Pedidos() {
           </button>
         ))}
       </div>
+
+      <PedidosNoEnviados />
+      {(descartados > 0 || guardados.length > descartados) && (
+        <div className="mx-auto w-full max-w-2xl shrink-0 space-y-2 px-4 pt-3">
+          <GuardadosParaVer />
+          {descartados > 0 && <button onClick={() => navigate("/pedidos/descartados")} className="min-h-11 w-full rounded-xl border border-gray-300 bg-white text-sm font-bold text-gray-700">🗑 Descartados ({descartados})</button>}
+        </div>
+      )}
 
       {cargando ? null : (
         <ListaVirtual
@@ -118,9 +129,8 @@ function TarjetaPedido({ p, onAbrir }: { p: PedidoVista; onAbrir: () => void }) 
         {p.local ? (
           <>
             <p className="truncate text-sm text-gray-500">
-              {fecha} · {p.local.estado === "enviando" ? "Enviando…" : p.local.estado === "rechazado" ? "" : "Pendiente de enviar"}
+              {fecha} · {p.local.estado === "enviando" ? "Enviando…" : "Pendiente de enviar"}
             </p>
-            {p.local.estado === "rechazado" && <p className="line-clamp-2 text-sm font-medium text-red-600">No se pudo enviar: {p.local.error || "el servidor lo rechazó"}</p>}
             <div className="mt-1">
               <SinEnviar />
             </div>

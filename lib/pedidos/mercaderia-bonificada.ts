@@ -63,7 +63,7 @@ export async function recalcularBonificadosPedido(
     if (piErr) throw new Error(piErr.message)
     tomados = new Set(((pi || []) as Array<{ pedido_detalle_id: string }>).map((r) => r.pedido_detalle_id))
   }
-  const preparando = ["pendiente", "impreso", "en_preparacion"].includes(pedido.estado)
+  const preparando = ["en_venta", "pendiente", "impreso", "en_preparacion"].includes(pedido.estado)
   for (const b of calc) {
     const actual = porId.get(b.id)
     const upd: Record<string, unknown> = {}

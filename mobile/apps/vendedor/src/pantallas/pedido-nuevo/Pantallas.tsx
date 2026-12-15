@@ -19,6 +19,7 @@ import { mensajeFaltaListaMetodo } from "@gm/pricing"
 import { CuadroSegmentos, textoSegmentos } from "../segmentos-ui"
 import { haySegsPedido } from "../../datos/segmentos"
 import { BarraComparar, CeldasComparar } from "./VentaNueva"
+import { DIAS_DESCARTADOS } from "../../datos/guardados"
 import { MercaderiaCupo } from "./MercaderiaCupo"
 import { ListaMetodoPedido } from "./ListaMetodoPedido"
 import { CondicionPagoPedido } from "./CondicionPagoPedido"
@@ -443,7 +444,8 @@ export function armarPedido(p: ReturnType<typeof usePedidoEnCurso>, rt: ReturnTy
     ...(!b.pedidoId && b.viaje ? { viaje_id: b.viaje.id } : {}),
     // Vigencia de los precios que el vendedor tuvo a la vista (MOBILE.md → Vendedor → precios)
     precios_al: preciosAl(rt),
-    vista: { cliente_nombre: cliente.nombre, total: Math.round(p.total * 100) / 100, numero_pedido: b.numeroPedido, estado: b.estadoPedido },
+    acepta_parcial: true,
+    vista: { cliente_nombre: cliente.nombre, total: Math.round(p.total * 100) / 100, numero_pedido: b.numeroPedido, estado: b.estadoPedido, ...(!b.pedidoId && b.viaje ? { viaje: b.viaje } : {}) },
   }
   return {
     tipo: b.pedidoId ? "pedido.editar" : "pedido.crear",
@@ -470,6 +472,7 @@ export function Carrito() {
   const volver = useVolver()
   const descartar = useOverlay("descartar")
   const [confirmando, setConfirmando] = useState(false)
+  const [noGuardo, setNoGuardo] = useState(false)
   const vencidos = usePreciosVencidos()
   const editandoExistente = !!p.borrador?.pedidoId && p.borrador.estadoPedido !== "en_venta"
   const sinPrecio = p.lineas.filter((l) => !l.precio || l.precio.precio <= 0)
@@ -486,9 +489,13 @@ export function Carrito() {
     const b = p.borrador
     if (!b || !p.cliente || !p.lineas.length || sinPrecio.length || faltaNuevo || perdido || confirmando) return
     setConfirmando(true)
+    setNoGuardo(false)
     try {
       await p.confirmar(armarPedido(p, rt))
       navigate(`/pedido/nuevo/${p.clienteId}/listo?${b.pedidoId ? "editado=1&" : ""}n=${encodeURIComponent(b.numeroPedido || "")}`, { replace: true })
+    } catch (e) {
+      console.error("[confirmar]", e)
+      setNoGuardo(true)
     } finally {
       setConfirmando(false)
     }
@@ -535,6 +542,7 @@ export function Carrito() {
             </div>
             {vencidos && <p className="text-xs font-bold text-red-700">Precios sin actualizar hace más de 24 hs: el total es orientativo. El pedido se factura al precio del sistema cuando ingrese.</p>}
             {sinPrecio.length > 0 && <p className="text-sm font-medium text-red-600">Hay {sinPrecio.length} artículo(s) sin precio en este equipo: quitalos para poder confirmar.</p>}
+            {noGuardo && <p role="alert" className="rounded-xl bg-red-50 p-2 text-sm font-bold text-red-700">El teléfono no pudo guardar la confirmación. El pedido sigue en el carrito: fijate si hay lugar en el teléfono y volvé a confirmar.</p>}
             {faltaNuevo && <p className="text-sm font-medium text-red-600">{mensajeFaltaListaMetodo(faltaNuevo)}</p>}
             <button
               // Venta a cliente nuevo: antes de confirmar, SÍ O SÍ los datos del cliente
@@ -552,7 +560,7 @@ export function Carrito() {
       <div className="mx-auto w-full max-w-2xl space-y-4 p-4">
         <AvisoVivo />
         {p.lineas.length > 0 && <EstadoSubida />}
-        {p.lineas.length === 0 && <Vacio icono="🛒">El pedido no tiene artículos.</Vacio>}
+        {p.lineas.length === 0 && <Vacio icono="🛒">{yaSubio ? `El carrito quedó vacío. La oficina sigue viendo el pedido${p.borrador?.vivo?.numero ? ` Nº ${p.borrador.vivo.numero}` : ""} como estaba: si no va, tocá Descartar.` : "El pedido no tiene artículos."}</Vacio>}
         {/* Juan 09/12/2026: el listado se ve como el pedido (foto, sku, marca), sin categorías */}
         <div className="space-y-1.5">
           {p.lineas.map((i) => {
@@ -633,7 +641,7 @@ export function Carrito() {
         peligro
         onConfirmar={() => { void p.descartar().then(() => volver(2)) }}
       >
-        {p.borrador?.pedidoId ? "El pedido queda como estaba en el sistema." : `Se borran los ${p.totalItems} ítems cargados para ${p.cliente.nombre}${yaSubio && p.borrador && esEnVivo(p.borrador) ? " y el pedido que la oficina ya estaba viendo" : ""}. No se puede deshacer.`}
+        {p.borrador?.pedidoId ? "El pedido queda como estaba en el sistema." : `Se borran los ${p.totalItems} ítems cargados para ${p.cliente.nombre}${yaSubio && p.borrador && esEnVivo(p.borrador) ? " y el pedido que la oficina ya estaba viendo" : ""}. Lo podés recuperar durante ${DIAS_DESCARTADOS} días en Mis pedidos → Descartados.`}
       </HojaConfirmar>
     </Pantalla>
   )

@@ -1,18 +1,17 @@
 import { normalizarCondicion, textoCondicionPago } from "@gm/condicion-pago"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router"
-import { useNoEnviados, useOnline, useOverlay, useRuntime, useSesion } from "@gm/core"
+import { useNoEnviados, useOnline, useOverlay, useRuntime } from "@gm/core"
 import { esPedidoEditable, ESTADO_LABEL } from "@gm/vendedor"
 import { fechaHora, numero, parseMonto } from "@gm/formato"
 import { DS, SEG_LABEL, type DetallePedido, type ItemOpPedido, type OpPedido } from "../../datasets"
-import { condDesdePayload } from "../../datos/cond-servidor"
-import { comoPedidoNuevo, VIVO_VACIO } from "../../datos/en-vivo"
 import { pedidoEnVivo } from "../../datos/en-vivo-servicio"
-import { almacenBorradores, nuevoBorrador } from "../../datos/borradores"
-import { rechazosDe, useEncolar, usePedido, useRefrescarFilas } from "../../datos/hooks"
+import { DIAS_DESCARTADOS } from "../../datos/guardados"
+import { PedidosNoEnviados, useAccionesPedido } from "../../ui-guardado"
+import { useEncolar, usePedido, useRefrescarFilas } from "../../datos/hooks"
 import { preciosAl } from "../../datos/precios"
 import { useVer } from "../pedido-nuevo/contexto"
-import { BadgeEstado, fechaAR, formatCurrency, HojaConfirmar, Pantalla, Rechazos, SinDescargar, SinEnviar, useFotoZoom, useToast, useVolver, Vacio, ZoomFoto } from "../../ui"
+import { BadgeEstado, fechaAR, formatCurrency, HojaConfirmar, Pantalla, SinDescargar, SinEnviar, useFotoZoom, useToast, useVolver, Vacio, ZoomFoto } from "../../ui"
 import { usePdfComprobantes } from "../../datos/comprobantes-pdf"
 
 // Detalle de un pedido (port de app/vendedor/pedidos/[id]/page.tsx).
@@ -38,41 +37,12 @@ type Vista = NonNullable<ReturnType<typeof usePedido>["pedido"]>
 function PedidoLocal({ vista }: { vista: Vista }) {
   const local = vista.local!
   const rt = useRuntime()
-  const { sesion } = useSesion()
-  const navigate = useNavigate()
+  const acciones = useAccionesPedido()
   const volver = useVolver()
   const descartar = useOverlay("descartar")
   const { toast, mostrar } = useToast()
   const p = local.payload
   const op = useNoEnviados().find((o) => o.key === local.opKey)
-
-  const editar = async () => {
-    const uid = sesion?.user.id
-    if (!uid) return
-    const almacen = almacenBorradores(rt)
-    await almacen.cargar()
-    const previo = almacen.de(uid, p.cliente_id)
-    if (previo && previo.items.length > 0 && previo.localId !== p.local_id) {
-      mostrar(`Ya tenés otro pedido a medio cargar para ${p.vista.cliente_nombre}. Terminalo o descartalo primero.`, "err")
-      return
-    }
-    const b = nuevoBorrador(p.cliente_id, p.vista.cliente_nombre, {
-      localId: p.local_id,
-      items: p.items.map((i) => ({ articuloId: i.articulo_id, cantidad: i.cantidad, art: { descripcion: i.descripcion || "Artículo", sku: i.sku ?? null, unidades_por_bulto: i.unidades_por_bulto ?? null, imagen_url: i.imagen_url ?? null } })),
-      cond: condDesdePayload(p.cond),
-      obs: p.observaciones || "",
-      // Lo que ya había subido en vivo: se sigue sobre el mismo pedido
-      ...(p.equipo ? { numeroPedido: p.equipo.numero, vivo: { ...VIVO_VACIO, ...p.equipo } } : {}),
-    })
-    // La oficina lo eliminó o ya no se puede tocar: lo cargado sigue como pedido nuevo
-    const codigo = (op?.resultado as { codigo?: string } | null | undefined)?.codigo
-    const perdido = codigo === "PEDIDO_ELIMINADO" || (codigo === "PEDIDO_CERRADO" && !!p.en_vivo)
-    if (!(await pedidoEnVivo(rt).reabrir(uid, perdido ? comoPedidoNuevo(b) : b, local.opKey))) {
-      mostrar("El pedido se está enviando en este momento: ya no se puede editar acá.", "err")
-      return
-    }
-    navigate(`/pedido/nuevo/${p.cliente_id}/carrito`, { replace: true })
-  }
 
   return (
     <Pantalla titulo="Pedido sin enviar">
@@ -106,9 +76,11 @@ function PedidoLocal({ vista }: { vista: Vista }) {
           <span className="text-2xl font-bold text-gray-900">{formatCurrency(p.vista.total)}</span>
         </div>
 
+        {acciones.error && <p role="alert" className="text-sm font-bold text-red-700">{acciones.error}</p>}
+        {local.estado === "rechazado" && op && <button onClick={() => acciones.reintentar(op)} className="min-h-12 w-full rounded-xl bg-emerald-600 font-bold text-white">Reintentar</button>}
         {local.estado !== "enviando" && (
           <div className="grid grid-cols-2 gap-2">
-            <button onClick={() => void editar()} className="min-h-12 rounded-xl bg-emerald-600 font-bold text-white">✏️ Editar</button>
+            <button onClick={() => op && acciones.editar(op)} className="min-h-12 rounded-xl bg-emerald-600 font-bold text-white">✏️ Editar</button>
             <button onClick={descartar.abrir} className="min-h-12 rounded-xl border border-red-200 bg-white font-bold text-red-600">Descartar</button>
           </div>
         )}
@@ -117,7 +89,7 @@ function PedidoLocal({ vista }: { vista: Vista }) {
         abierta={descartar.abierto} onCerrar={descartar.cerrar} titulo="¿Descartar este pedido?" confirmar="Descartar" peligro
         onConfirmar={() => { void (op ? pedidoEnVivo(rt).descartarConfirmado(op) : Promise.resolve(false)).then((r) => { if (r) volver(2); else { descartar.cerrar(); mostrar("El pedido se está enviando: ya no se puede descartar acá.", "err") } }) }}
       >
-        {p.equipo?.pedidoId ? "La confirmación todavía no llegó a la oficina: se borra de este equipo y también el pedido en venta que la oficina ya veía." : "Todavía no llegó a la oficina: se borra de este equipo y no se envía."} No se puede deshacer.
+        {p.equipo?.pedidoId ? "La confirmación todavía no llegó a la oficina: se borra de este equipo y también el pedido en venta que la oficina ya veía." : "Todavía no llegó a la oficina: se borra de este equipo y no se envía."} Lo podés recuperar durante {DIAS_DESCARTADOS} días en Mis pedidos → Descartados.
       </HojaConfirmar>
     </Pantalla>
   )
@@ -155,7 +127,8 @@ function PedidoServidor({ vista }: { vista: Vista }) {
   const eliminar = useOverlay("eliminar")
   const ver = useVer()
   const { toast, mostrar } = useToast()
-  const editable = esPedidoEditable(pedido.estado) && vista.cambios?.estado !== "enviando"
+  // Con cambios que no entraron, primero se resuelven esos (tarjeta de arriba): editar acá los pisaría
+  const editable = esPedidoEditable(pedido.estado) && vista.cambios?.estado !== "enviando" && vista.cambios?.estado !== "rechazado"
   const cliente = pedido.clientes
 
   // Renglones = los del servidor con las cantidades de la edición pendiente (si hay) encima
@@ -195,12 +168,18 @@ function PedidoServidor({ vista }: { vista: Vista }) {
       precios_al: preciosAl(rt),
       // Guardar cantidades NO confirma un carrito "en venta" (igual que la web)
       confirmar: pendiente?.confirmar ?? false,
+      acepta_parcial: true,
       vista: { cliente_nombre: cliente?.nombre || "", total: Math.round(items.reduce((s, i) => s + i.precio * i.cantidad, 0) * 100) / 100, numero_pedido: pedido.numero_pedido, estado: pedido.estado },
     }
-    // La edición pendiente anterior de ESTE pedido se reemplaza: siempre viaja el estado final
-    if (vista.cambios && vista.cambios.estado !== "enviando") await rt.outbox.retirar(vista.cambios.opKey)
-    await encolar("pedido.editar", payload, `Cambios al pedido ${pedido.numero_pedido ? `Nº ${pedido.numero_pedido}` : ""} · ${cliente?.nombre || ""}`)
-    setLocal(null)
+    // La edición pendiente anterior de ESTE pedido se reemplaza (en un solo paso: nunca queda
+    // sin ninguna de las dos): siempre viaja el estado final
+    const etiqueta = `Cambios al pedido ${pedido.numero_pedido ? `Nº ${pedido.numero_pedido}` : ""} · ${cliente?.nombre || ""}`
+    try {
+      if (!(vista.cambios && (await rt.outbox.reencolar(vista.cambios.opKey, { payload, etiqueta })))) await encolar("pedido.editar", payload, etiqueta)
+      setLocal(null)
+    } catch {
+      mostrar("El teléfono no pudo guardar el cambio. Fijate si hay lugar y volvé a intentar.", "err")
+    }
   }
   const programar = (estado: Map<string, number>) => {
     setLocal(estado)
@@ -235,7 +214,7 @@ function PedidoServidor({ vista }: { vista: Vista }) {
       }
     >
       {toast}
-      <Rechazos items={rechazosDe(ops, "pedido.").filter((o) => (o.payload as OpPedido)?.pedido_id === pedido.id)} ayuda="El pedido quedó como está en el sistema. Volvé a hacer el cambio si sigue haciendo falta." />
+      <PedidosNoEnviados filtro={(p) => p.pedido_id === pedido.id} />
       <div className="mx-auto w-full max-w-2xl space-y-3 p-4">
         <div className="rounded-2xl border border-gray-200 bg-white p-4">
           <div className="flex items-center gap-2">
@@ -299,7 +278,7 @@ function PedidoServidor({ vista }: { vista: Vista }) {
           ))}
         </div>
 
-        {esPedidoEditable(pedido.estado) && cliente && (
+        {esPedidoEditable(pedido.estado) && vista.cambios?.estado !== "rechazado" && cliente && (
           <button onClick={() => navigate(`/pedido/nuevo/${cliente.id}?pedido=${pedido.id}`)} className="min-h-12 w-full rounded-xl border-2 border-emerald-600 bg-white font-bold text-emerald-700">＋ Agregar artículos</button>
         )}
 

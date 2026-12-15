@@ -314,8 +314,6 @@ export interface ItemOpPedido {
   detalle_id?: string | null
   /** El precio mostrado es el YA guardado del renglón (no se re-verifica contra el motor) */
   precio_fijo?: boolean
-  /** Pedido en vivo: cantidad que el servidor confirmó tener (datos/en-vivo.ts) */
-  previa?: number | null
   /** Solo para mostrar el pedido mientras no llegó al servidor (el servidor los ignora) */
   precio_neto?: number
   descripcion?: string
@@ -354,7 +352,9 @@ export interface OpPedido {
   sin_cambios?: { cond?: boolean; obs?: boolean }
   equipo?: FotoVivo
   /** Para mostrarlo en "Mis pedidos" antes de que sincronice */
-  vista: { cliente_nombre: string; total: number; numero_pedido?: string | null; estado?: string | null }
+  vista: { cliente_nombre: string; total: number; numero_pedido?: string | null; estado?: string | null; viaje?: { id: string; nombre: string; fecha: string } | null }
+  /** Un artículo que no puede entrar no frena a los demás: vuelve informado (datos/cola.ts) */
+  acepta_parcial?: boolean
 }
 
 export interface OpClienteEditar { cliente_id: string; cambios: Record<string, { antes: unknown; despues: unknown }> }

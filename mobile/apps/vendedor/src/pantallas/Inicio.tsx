@@ -3,6 +3,7 @@ import { useContadoresOutbox, useNoEnviados, useOverlay, useRuntime } from "@gm/
 import { AvisoPermisoAvisos, FranjaActualizacion } from "@gm/core/ui"
 import { DS } from "../datasets"
 import { useBorradores } from "../datos/borradores"
+import { GuardadosParaVer, PedidosNoEnviados } from "../ui-guardado"
 import { TextoSubida } from "./pedido-nuevo/EstadoSubida"
 import { rechazosDe, useClientes, useMe, usePedidos, useRefrescarAlEntrar, useViajes, useYo } from "../datos/hooks"
 import { hoyISO } from "@gm/formato"
@@ -75,6 +76,7 @@ export function Inicio() {
     >
       {toast}
       {/* Lo que la oficina rechazó (un cobro, un pedido…) se ve apenas se abre la app: no queda escondido en un contador */}
+      <PedidosNoEnviados />
       {/* El retiro rechazado se ve en la billetera (27/11), no acá */}
       <Rechazos items={rechazosDe(ops, "").filter((o) => !o.tipo.startsWith("retiro."))} ayuda="Eso NO quedó registrado en el sistema. Revisalo y, si corresponde, cargalo de nuevo." />
       {/* Veredicto del BCRA de los cheques cobrados (llega después del cobro, también si se cargó sin señal) */}
@@ -82,7 +84,8 @@ export function Inicio() {
       <div className="mx-auto w-full max-w-2xl space-y-6 p-4">
         {/* Actualización con un botón: solo acá, nunca en medio de un pedido o un cobro */}
         <FranjaActualizacion />
-        <AvisoPermisoAvisos />
+        <AvisoPermisoAvisos titulo="Para avisarte si quedó un pedido sin enviar" tambien="Cuando vuelva internet, el teléfono te avisa aunque la app esté cerrada." />
+        <GuardadosParaVer />
         {borradores.map((b) => (
           <button key={b.clienteId} onClick={() => navigate(`/pedido/nuevo/${b.clienteId}`)} className="flex w-full items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-left">
             <span className="text-2xl">🛒</span>
@@ -182,7 +185,9 @@ export function Inicio() {
       </div>
 
       <HojaConfirmar abierta={salir.abierto} onCerrar={salir.cerrar} titulo="¿Cerrar la sesión?" confirmar="Cerrar sesión" peligro onConfirmar={() => void cerrarSesion()}>
-        {contadores.pendientes > 0
+        {contadores.rechazados + borradores.length > 0 && contadores.pendientes === 0
+          ? `Tenés ${[borradores.length ? `${borradores.length} ${borradores.length === 1 ? "pedido" : "pedidos"} a medio cargar` : "", contadores.rechazados ? `${contadores.rechazados} ${contadores.rechazados === 1 ? "operación que no entró" : "operaciones que no entraron"}` : ""].filter(Boolean).join(" y ")}. No se borra nada: queda en este teléfono y lo ves al volver a ingresar con tu usuario (necesitás conexión para eso).`
+          : contadores.pendientes > 0
           ? `Tenés ${contadores.pendientes} operación(es) sin enviar: conectate y esperá a que salgan antes de cerrar la sesión.`
           : "Vas a tener que ingresar de nuevo con tu usuario y contraseña (necesitás conexión para eso)."}
       </HojaConfirmar>

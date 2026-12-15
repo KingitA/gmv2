@@ -345,5 +345,7 @@ Lo hizo cuentas corrientes (servidor y ERP). La parte visual de las apps es la *
 - **App Vendedor: HECHO** (rama `vendedor-pedido-en-vivo`, v0.4.23). Desde el primer artículo el pedido está en el ERP como "en_venta"; sin señal queda en la cola y sube solo, aunque no se haya confirmado y aunque la app se haya cerrado.
 - **Orden de publicación:** primero el servidor (main), después la APK. La 0.4.22 sigue andando igual contra el servidor nuevo; la 0.4.23 contra el servidor viejo rechazaría `pedido.en_vivo`. Sin SQL.
 - **ERP:** /clientes-pedidos muestra "en_venta" por defecto. Imprimir un "en_venta" ya no lo pasa a "impreso".
-- **Depósito y chofer:** nada que hacer; un "en_venta" no se prepara y no se asigna al viaje hasta confirmar.
+- **v0.4.24 (misma rama, reemplaza a la 0.4.23, que no se publica):** manda la app sobre la oficina; ningún pedido se pierde (segunda copia, Descartados, rechazos con Reintentar/Editar); un día sin señal sale por carriles; notificación "Volvió internet". Ver MOBILE.md §4.2.
+- **Depósito: SÍ prepara un "en_venta"** (sin APK nueva): se ve con "(EL VENDEDOR SIGUE CARGANDO)" en el nombre, sigue "en_venta" mientras se prepara y pasa a "en_preparacion" al confirmar. No se puede cerrar ni facturar antes. Renglón cambiado o sacado después de separarlo: vuelve a pendiente con "AHORA SON…" / "DEVOLVER… AL ESTANTE (poné 0)". Pedido descartado con mercadería separada: queda a la vista hasta que la devuelven. Reglas en `lib/deposito/en-venta.ts`.
+- **Chofer:** nada que hacer; un "en_venta" no se asigna al viaje hasta confirmar.
 - **A futuro (sin OK de Juan todavía):** dos vendedores en el mismo pedido. Los guardados ya viajan por renglón.

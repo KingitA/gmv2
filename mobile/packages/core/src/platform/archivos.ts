@@ -15,6 +15,10 @@ interface GmArchivosPlugin {
   abrirPermisoInstalar(): Promise<void>
   descargarApk(o: { url: string; sha256: string; nombre: string }): Promise<{ ruta: string; sha256: string }>
   instalarApk(o: { ruta: string }): Promise<void>
+  // Segunda copia de lo que no puede perderse (archivos privados de la app, no la caché)
+  respaldoLeer(): Promise<{ archivos: Array<{ nombre: string; texto: string }> }>
+  respaldoGuardar(o: { nombre: string; texto: string }): Promise<void>
+  respaldoBorrar(o: { nombre: string }): Promise<void>
   addListener(evento: "progresoDescarga", fn: (p: { bajado: number; total: number }) => void): Promise<PluginListenerHandle>
 }
 const GmArchivos = registerPlugin<GmArchivosPlugin>("GmArchivos")
@@ -67,6 +71,35 @@ function abrirArchivoDescarga(a: Archivo) {
   link.href = URL.createObjectURL(a.blob)
   link.download = a.nombre
   link.click()
+}
+
+// ─── Segunda copia ───────────────────────────────────────────────────────────
+
+/**
+ * Archivos chicos FUERA de IndexedDB: sobreviven a que el WebView pierda o dañe su base.
+ * En el equipo, archivos privados de la app escritos de forma atómica (temporal + fsync +
+ * renombrar); en el navegador (desarrollo), localStorage.
+ */
+export interface CajaRespaldo {
+  leer(): Promise<Array<{ nombre: string; texto: string }>>
+  guardar(nombre: string, texto: string): Promise<void>
+  borrar(nombre: string): Promise<void>
+}
+
+export function cajaRespaldo(app: string): CajaRespaldo {
+  if (nativo()) {
+    return {
+      leer: async () => (await GmArchivos.respaldoLeer()).archivos,
+      guardar: (nombre, texto) => GmArchivos.respaldoGuardar({ nombre, texto }),
+      borrar: (nombre) => GmArchivos.respaldoBorrar({ nombre }),
+    }
+  }
+  const pre = `gm.${app}.respaldo.`
+  return {
+    leer: async () => Object.keys(localStorage).filter((k) => k.startsWith(pre)).map((k) => ({ nombre: k.slice(pre.length), texto: localStorage.getItem(k) ?? "" })),
+    guardar: async (nombre, texto) => localStorage.setItem(pre + nombre, texto),
+    borrar: async (nombre) => localStorage.removeItem(pre + nombre),
+  }
 }
 
 // ─── Actualización de la app ─────────────────────────────────────────────────
