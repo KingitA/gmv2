@@ -3,6 +3,10 @@
 Formato: una sección por versión publicada (la agrega `npm run build:apks` con el
 texto de `--notas`). Más nueva arriba.
 
+## v0.4.23 (versionCode 32) — 2026-12-15
+
+- El pedido se ve en la oficina a medida que lo cargas. Sin senal queda guardado y sube solo cuando vuelve.
+
 ## v0.4.22 (versionCode 31) — 2026-12-09
 
 - Botón − en Confirmar pedido para restar de a una fracción o bulto
