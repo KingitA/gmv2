@@ -19,7 +19,7 @@ export async function GET(request: Request) {
     let query = supabase
       .from("pedidos")
       .select("id, numero_pedido, fecha, estado, total, observaciones, clientes(id, nombre)")
-      .in("vendedor_id", session.vendedorIds)
+      .overlaps("vendedores_ids", session.vendedorIds)
       .is("eliminado_at", null)
       .order("fecha", { ascending: false })
       .order("created_at", { ascending: false })

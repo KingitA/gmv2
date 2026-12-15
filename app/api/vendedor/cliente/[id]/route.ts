@@ -71,7 +71,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       .from("clientes")
       .select("id, vendedor_id, lista_precio_id")
       .eq("id", id)
-      .in("vendedor_id", session.vendedorIds)
+      .overlaps("vendedores_ids", session.vendedorIds)
       .maybeSingle()
 
     if (!cliente) {
@@ -113,6 +113,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     // Reasignación de vendedor (opcional) — SOLO entre los viajantes del
     // propio usuario (ej. FREIJE DANIEL ↔ FREIJE DANIEL LISTA NECO)
     let vendedorDestino: { id: string; nombre: string } | null = null
+    // Cliente compartido, editado por el SEGUNDO vendedor: no se queda con el cliente del otro
+    if (!session.vendedorIds.includes(cliente.vendedor_id)) delete body.vendedor_id
     if (body.vendedor_id !== undefined) {
       if (!body.vendedor_id || typeof body.vendedor_id !== "string") {
         return NextResponse.json({ error: "vendedor_id inválido." }, { status: 400 })

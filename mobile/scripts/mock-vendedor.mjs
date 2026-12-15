@@ -17,6 +17,7 @@
 //   POST /__mock/red?on=0|1            simula quedarse sin señal (corta la conexión)
 //   POST /__mock/precio?sku=X&base=N   cambia precio_base de un artículo (como el ERP)
 //   POST /__mock/estado-pedido?numero=000123&estado=facturado
+//   POST /__mock/otro?accion=carga&sku=X&n=6   Daniel (comparte el PRIMER cliente) carga; accion=confirma|descarta
 //   POST /__mock/reset
 
 import { createHash, randomUUID } from "node:crypto"
@@ -79,7 +80,7 @@ function reset() {
   const deudaDe = (c, k) => !(c.saldo_actual > 0) ? { deuda_vencida: 0, deuda_a_vencer: 0, proximo_vencimiento: null }
     : k % 2 === 0 ? { deuda_vencida: r2(c.saldo_actual * 0.6), deuda_a_vencer: r2(c.saldo_actual * 0.4), proximo_vencimiento: masDias(hoy(), 5) }
     : { deuda_vencida: 0, deuda_a_vencer: c.saldo_actual, proximo_vencimiento: masDias(hoy(), 12) }
-  const clientes = f.clientes.map((c, k) => ({ razon_social: null, cuit: null, codigo_cliente: null, ...c, ...deudaDe(c, k), saldo_proyectado: c.saldo_actual, pagos_sin_rendir: 0, bonificaciones: bonifDe(c.id) }))
+  const clientes = f.clientes.map((c, k) => ({ razon_social: null, cuit: null, codigo_cliente: null, ...c, ...deudaDe(c, k), saldo_proyectado: c.saldo_actual, pagos_sin_rendir: 0, bonificaciones: bonifDe(c.id), compartido_con: k === 0 ? "Daniel" : null }))
   // Cuenta corriente sintética: a los clientes con saldo se les arma una factura por ese saldo
   const cc = new Map(clientes.map((c, k) => [c.id, {
     comprobantes: c.saldo_actual > 0 ? [{ id: uid(40000 + k), tipo_comprobante: "FA", numero_comprobante: `0001-${String(1000 + k).padStart(8, "0")}`, fecha: "2026-09-01", total_factura: r2(c.saldo_actual), saldo_pendiente: r2(c.saldo_actual), estado_pago: "pendiente", pedido_id: null, en_cobro: 0, en_cobro_contado: 0, nc_contado: r2(c.saldo_actual * 0.1) }] : [],
@@ -128,13 +129,22 @@ function filaCC(id) {
     ],
   }
 }
+/** Pedido compartido (= vistaCompartida de lib/pedidos/carrito-vivo.ts): `detalle` es lo mío, `otros` lo de Daniel. */
+const compartidoDe = (p, artDe) => clienteDe(p.cliente_id)?.compartido_con ? {
+  con: "Daniel", confirmo: p.daniel_confirmo ? "Daniel" : null, yo_confirme: !!p.yo_confirme, se_suma: EDITABLES.concat("en_venta").includes(p.estado) && !p.yo_confirme,
+  otros: (p.otros || []).map((o) => ({ detalle_id: "o" + o.articulo_id, ...o, vendedor: "Daniel", precio_final: 100, descripcion: artDe(o.articulo_id)?.descripcion, sku: artDe(o.articulo_id)?.sku, imagen_url: null })),
+} : null
+const totalizar = (p) => { p.total = r2(p.detalle.reduce((s, d) => s + d.subtotal, 0) + (p.otros || []).reduce((s, o) => s + o.cantidad * 100, 0)) }
+/** El pedido abierto del cliente compartido al que se suma lo que carga este vendedor. */
+const abiertoCompartido = (cliente_id) => clienteDe(cliente_id)?.compartido_con ? S.pedidos.filter((x) => x.cliente_id === cliente_id && !x.yo_confirme && (x.estado === "en_venta" || x.otros?.length) && EDITABLES.concat("en_venta").includes(x.estado)).at(-1) : undefined
+
 function filaPedido(p) {
   const c = clienteDe(p.cliente_id)
   const artDe = (id) => { const a = S.f.articulos.find((x) => x.id === id); return a ? { id: a.id, sku: a.sku, descripcion: a.descripcion, unidades_por_bulto: a.unidades_por_bulto, imagen_url: a.imagen_url, marca_id: a.marca_id, proveedor_id: a.proveedor_id, marca: a.marca ? { descripcion: a.marca } : null } : null }
   const seg = (s) => ({ segmento: s, general: { pct: 0, origen: "ninguno" }, viajante: { pct: p.bonif_pedido?.viajante?.[s] ?? c?.bonificaciones.viajante[s] ?? 0, origen: p.bonif_pedido?.viajante?.[s] != null ? "pedido" : "ficha" }, mercaderia: { pct: p.bonif_pedido?.mercaderia?.[s] ?? c?.bonificaciones.mercaderia[s] ?? 0, origen: p.bonif_pedido?.mercaderia?.[s] != null ? "pedido" : "ficha" } })
   return {
     id: p.id,
-    pedido: { id: p.id, numero_pedido: p.numero_pedido, movil_local_id: p.local_id, fecha: p.fecha, estado: p.estado, total: p.total, observaciones: p.observaciones, metodo_facturacion_pedido: p.metodo_facturacion_pedido, lista_precio_pedido_id: p.lista_precio_pedido_id, bonif_pedido: p.bonif_pedido, bonif_mercaderia_pct: null, vendedor_id: S.f.vendedor.id, cliente_id: p.cliente_id, created_at: p.created_at,
+    pedido: { id: p.id, numero_pedido: p.numero_pedido, movil_local_id: p.local_id, fecha: p.fecha, estado: p.estado, total: p.total, observaciones: p.observaciones, metodo_facturacion_pedido: p.metodo_facturacion_pedido, lista_precio_pedido_id: p.lista_precio_pedido_id, bonif_pedido: p.bonif_pedido, bonif_mercaderia_pct: null, vendedor_id: S.f.vendedor.id, cliente_id: p.cliente_id, created_at: p.created_at, compartido: compartidoDe(p, artDe),
       clientes: c ? { id: c.id, nombre: c.nombre, localidad: c.localidad, metodo_facturacion: c.metodo_facturacion, lista_precio_id: c.lista_precio_id, lista: c.lista || null } : null,
       pedidos_detalle: p.detalle.map((d) => ({ ...d, articulos: artDe(d.articulo_id) })) },
     comprobantes: [], remitos: [],
@@ -221,7 +231,7 @@ function aplicarPedido(p, capturadoAt) {
   const c = clienteDe(p.cliente_id)
   if (!c) throw new Rechazo("El cliente ya no existe.")
   if (RECHAZAR_PEDIDOS) throw new Rechazo(`${c.nombre} fue dado de baja: el pedido no se puede tomar.`)
-  let ped = p.pedido_id ? S.pedidos.find((x) => x.id === p.pedido_id) : S.pedidos.find((x) => x.local_id === p.local_id)
+  let ped = p.pedido_id ? S.pedidos.find((x) => x.id === p.pedido_id) : S.pedidos.find((x) => x.local_id === p.local_id) ?? abiertoCompartido(p.cliente_id)
   if (p.en_vivo && ped?.estado === "eliminado") throw new Rechazo("La oficina eliminó este pedido: lo que cargaste sigue guardado en el equipo.", "PEDIDO_ELIMINADO")
   if (p.pedido_id && (!ped || ped.estado === "eliminado")) throw new Rechazo("El pedido fue eliminado: los cambios no se aplicaron.")
   if (ped && !EDITABLES.includes(ped.estado)) throw new Rechazo(`El pedido ya está ${ped.estado} y no se puede modificar.`)
@@ -244,8 +254,8 @@ function aplicarPedido(p, capturadoAt) {
   ped.metodo_facturacion_pedido = p.cond?.metodo_facturacion_pedido || null
   ped.lista_precio_pedido_id = p.cond?.lista_precio_pedido_id || null
   ped.bonif_pedido = p.cond?.bonif_pedido || null
-  if (p.confirmar !== false) { ped.observaciones = p.observaciones || null; if (ped.estado === "en_venta") ped.estado = "pendiente" }
-  ped.total = r2(ped.detalle.reduce((s, d) => s + d.subtotal, 0))
+  if (p.confirmar !== false) { ped.observaciones = p.observaciones || null; if (ped.estado === "en_venta") ped.estado = "pendiente"; ped.yo_confirme = true }
+  totalizar(ped)
   ped.precios_al = p.precios_al
   // = lib/vendedor/vigencia-precios.ts: precios de más de 24 hs al capturar ⇒ no garantizados
   ped.precios_garantizados = !(p.precios_al && Date.parse(capturadoAt) - Date.parse(p.precios_al) > 24 * 3600e3)
@@ -261,8 +271,10 @@ function aplicarPedido(p, capturadoAt) {
 
 // = pedido.en_vivo / pedido.descartar_vivo de lib/mobile/outbox/vendedor.ts (15/12/2026)
 function guardarEnVivo(p, capturadoAt) {
-  let ped = S.pedidos.find((x) => x.local_id === p.local_id || x.id === p.pedido_id)
+  let ped = S.pedidos.find((x) => x.local_id === p.local_id || x.id === p.pedido_id) ?? abiertoCompartido(p.cliente_id)
+  if (ped && !ped.local_id) ped.local_id = p.local_id
   if (ped?.estado === "eliminado") throw new Rechazo("La oficina eliminó este pedido: lo que cargaste sigue guardado en el equipo.", "PEDIDO_ELIMINADO")
+  if (ped && ped.estado !== "en_venta" && ped.daniel_confirmo) { const e = new Rechazo(`Daniel ya confirmó el pedido Nº ${ped.numero_pedido}. Lo que te falte subir se suma al tocar Confirmar.`, "PEDIDO_TOMADO"); e.datos = { compartido: true, pedido_id: ped.id, numero_pedido: ped.numero_pedido, renglones: ped.detalle }; throw e }
   if (ped && ped.estado !== "en_venta") throw new Rechazo(`La oficina ya pasó este pedido a "${ped.estado}": lo que cambies llega al confirmar.`, "PEDIDO_TOMADO")
   const altas = p.cambios.filter((c) => c.cantidad > 0)
   if (!ped) {
@@ -278,8 +290,8 @@ function guardarEnVivo(p, capturadoAt) {
   }
   if (p.cond_cambio) for (const k of ["metodo_facturacion_pedido", "lista_precio_pedido_id", "bonif_pedido"]) ped[k] = p.cond?.[k] || null
   if (p.observaciones !== undefined) ped.observaciones = p.observaciones || null
-  ped.total = r2(ped.detalle.reduce((s, d) => s + d.subtotal, 0))
-  return { pedido_id: ped.id, numero_pedido: ped.numero_pedido, sin_cotizar: [], renglones: ped.detalle.map((d) => { const a = S.f.articulos.find((x) => x.id === d.articulo_id); return { detalle_id: d.id, articulo_id: d.articulo_id, cantidad: d.cantidad, descripcion: a?.descripcion ?? null, sku: a?.sku ?? null, unidades_por_bulto: a?.unidades_por_bulto ?? null, imagen_url: a?.imagen_url ?? null } }) }
+  totalizar(ped)
+  return { pedido_id: ped.id, ...(clienteDe(ped.cliente_id)?.compartido_con ? { compartido: true, replica: [parchePedido(ped.id)] } : {}), numero_pedido: ped.numero_pedido, sin_cotizar: [], renglones: ped.detalle.map((d) => { const a = S.f.articulos.find((x) => x.id === d.articulo_id); return { detalle_id: d.id, articulo_id: d.articulo_id, cantidad: d.cantidad, descripcion: a?.descripcion ?? null, sku: a?.sku ?? null, unidades_por_bulto: a?.unidades_por_bulto ?? null, imagen_url: a?.imagen_url ?? null } }) }
 }
 const renglonMock = (articulo_id, cantidad) => ({ id: randomUUID(), articulo_id, cantidad, precio_base: 100, precio_final: 100, subtotal: 100 * cantidad, es_bonificado: false, estado_item: "PENDIENTE", descuento_propio_pct: 0, bonif_viajante_pct: 0 })
 
@@ -304,11 +316,13 @@ const HANDLERS = {
   "pedido.descartar_vivo": (u, p) => {
     if (p.explicito !== true) throw new Rechazo("El pedido no se borró: falta la confirmación del vendedor")
     const ped = S.pedidos.find((x) => x.local_id === p.local_id || x.id === p.pedido_id)
+    if (ped?.otros?.length) { ped.detalle = []; ped.local_id = null; totalizar(ped); return { replica: [parchePedido(ped.id)] } }
     if (ped && ped.estado !== "eliminado") { if (ped.estado !== "en_venta") throw new Rechazo(`La oficina ya pasó el pedido a "${ped.estado}": no se eliminó.`, "PEDIDO_TOMADO"); ped.estado = "eliminado" }
     return { replica: [{ dataset: "vendedor_pedidos", upserts: [], deletes: ped ? [ped.id] : [] }] }
   },
   "pedido.eliminar": (u, p) => {
     const ped = S.pedidos.find((x) => x.id === p.pedido_id)
+    if (ped?.otros?.length) { ped.detalle = []; totalizar(ped) } else
     if (ped && ped.estado !== "eliminado") { if (!EDITABLES.includes(ped.estado)) throw new Rechazo(`El pedido ya está ${ped.estado} y no se puede eliminar.`); ped.estado = "eliminado" }
     return { replica: [parchePedido(p.pedido_id), ...(ped ? parcheCliente(ped.cliente_id) : [])] }
   },
@@ -466,6 +480,19 @@ createServer(async (req, res) => {
       S.seq++
       return json(200, { vendedor: S.f.vendedor.nombre, sin_lista: pcSin?.id, bonif: pcB?.id })
     }
+    if (url.pathname === "/__mock/otro") {
+      const c = S.clientes[0], accion = url.searchParams.get("accion")
+      let ped = abiertoCompartido(c.id)
+      if (accion === "carga") {
+        if (!ped) { ped = { id: randomUUID(), local_id: null, numero_pedido: String(++S.numero).padStart(6, "0"), cliente_id: c.id, fecha: hoy(), estado: "en_venta", created_at: new Date().toISOString(), detalle: [], creaciones: 1 }; S.pedidos.push(ped) }
+        const a = S.f.articulos.find((x) => x.sku === url.searchParams.get("sku")) ?? S.f.articulos[0]
+        ped.otros = [...(ped.otros || []).filter((o) => o.articulo_id !== a.id), { articulo_id: a.id, cantidad: Number(url.searchParams.get("n")) || 6 }]
+      }
+      if (accion === "confirma") { ped.daniel_confirmo = true; if (ped.estado === "en_venta") ped.estado = "pendiente" }
+      if (accion === "descarta") { ped.otros = []; if (!ped.detalle.length) ped.estado = "eliminado" }
+      totalizar(ped)
+      S.seq++
+    }
     // La oficina toca el último pedido: /__mock/oficina?accion=agregar|eliminar|tomar
     if (url.pathname === "/__mock/oficina") {
       const ped = S.pedidos.at(-1), accion = url.searchParams.get("accion")
@@ -557,7 +584,7 @@ createServer(async (req, res) => {
     let status = 200, out
     try { out = { estado: "aplicado", resultado: h(u, m.payload, m) }; S.seq++ } catch (e) {
       if (!(e instanceof Rechazo)) { console.error(e); return json(503, { error: "Error transitorio" }) }
-      status = 422; out = { estado: "rechazado", error: e.message, ...(e.codigo ? { codigo: e.codigo } : {}) }
+      status = 422; out = { estado: "rechazado", error: e.message, ...(e.codigo ? { codigo: e.codigo } : {}), ...(e.datos ? { datos: e.datos } : {}) }
     }
     S.claves.set(m.idempotency_key, { hash, status, body: out, aplicaciones: 1, recibidas: 1, tipo: m.tipo })
     S.log.push(`${u.nombre} ${m.tipo} → ${out.estado}${out.error ? `: ${out.error}` : ""}`)

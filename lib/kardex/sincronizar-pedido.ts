@@ -3,6 +3,7 @@ import { buildKardexDescuentos } from "./descuentos"
 import { getComisionPorcentaje, calcularComisionMonto } from "@/lib/comisiones/calcular"
 import { nowArgentina } from "@/lib/utils"
 import { cantidadAFacturar } from "@/lib/pedidos/cantidad-a-facturar"
+import { duenosDelRenglon, repartir } from "@/lib/pedidos/vendedores-renglon"
 import { aplicarDevueltoAlDetalle } from "@/lib/pedidos/ajuste-devoluciones-refacturado"
 
 /**
@@ -20,6 +21,9 @@ import { aplicarDevueltoAlDetalle } from "@/lib/pedidos/ajuste-devoluciones-refa
  * Las líneas ya vinculadas a un comprobante VIVO no se tocan: el comprobante
  * es la verdad de lo vendido y el kardex tiene que seguir reflejándolo. Por
  * eso al facturar se llama a este sincronizador ANTES de vincular.
+ *
+ * Pedido de dos vendedores (15/12/2026): un renglón que cargaron los dos va en dos
+ * líneas, cada una con su vendedor, su cantidad y su comisión.
  *
  * Emparejamiento renglón ↔ línea: por artículo y por "es mercadería
  * bonificada" (kardex.descuento_mercaderia_pct = 100).
@@ -44,7 +48,7 @@ const esBlanco = (m: string | null | undefined) => m === "Factura (21% IVA)" || 
 const claveDe = (articuloId: string, bonif: boolean) => `${articuloId}|${bonif ? 1 : 0}`
 
 const DETALLE_COLS =
-  "id, articulo_id, cantidad, cantidad_preparada, estado_item, es_bonificado,precio_base, precio_final, precio_lista, " +
+  "id, articulo_id, cantidad, cantidad_preparada, estado_item, es_bonificado, vendedores, subtotal, bonif_merc_origen, precio_base, precio_final, precio_lista, " +
   "descuento_propio_pct, bonif_general_pct, bonif_viajante_pct, lista_precio_id, metodo_facturacion_item, precio_costo, " +
   "articulos:articulo_id(id, sku, descripcion, categoria, marca_id, proveedor_id, iva_compras, iva_ventas, segmento_precio, stock_actual, precio_compra)"
 
@@ -54,9 +58,9 @@ function valoresLinea(
   vend: VendedorComisiones | null,
   metodoPedido: string | null,
   listaPedido: string | null,
+  cantidad: number,
 ) {
   const art = det.articulos || {}
-  const cantidad = cantidadAFacturar(det) // parcial: lo preparado, igual que el comprobante
   const bonif = det.es_bonificado === true
   const oferta = Number(det.descuento_propio_pct || 0)
   const g = bonif ? 0 : Number(det.bonif_general_pct || 0)
@@ -187,7 +191,7 @@ export async function sincronizarKardexPedido(
   const metodoPedido: string | null = pedido.metodo_facturacion_pedido || cli.metodo_facturacion || null
   const listaPedido: string | null = pedido.lista_precio_pedido_id || cli.lista_precio_id || null
 
-  const [detRes, kRes, vendRes] = await Promise.all([
+  const [detRes, kRes] = await Promise.all([
     admin.from("pedidos_detalle").select(DETALLE_COLS).eq("pedido_id", pedidoId),
     admin
       .from("kardex")
@@ -195,9 +199,6 @@ export async function sincronizarKardexPedido(
       .eq("pedido_id", pedidoId)
       .eq("tipo_movimiento", "venta")
       .order("created_at"),
-    vendedorId
-      ? admin.from("vendedores").select("comision_limpieza_bazar, comision_perfumeria_0, comision_perfumeria_plus").eq("id", vendedorId).maybeSingle()
-      : Promise.resolve({ data: null }),
   ])
   if (detRes.error) throw new Error(detRes.error.message)
   if (kRes.error) throw new Error(kRes.error.message)
@@ -205,7 +206,14 @@ export async function sincronizarKardexPedido(
   // P2-43: refacturado → lo devuelto contra sus comprobantes anulados no se vende de nuevo
   await aplicarDevueltoAlDetalle(admin, pedidoId, detalle, cantidadAFacturar)
   const kardexRows: any[] = kRes.data || []
-  const vend: VendedorComisiones | null = (vendRes as any)?.data ?? null
+  const duenos = duenosDelRenglon(detalle, vendedorId)
+  const vendIds = [...new Set([...duenos.values()].flatMap((p) => Object.keys(p)))]
+  const comisionesDe = new Map<string, VendedorComisiones>()
+  if (vendIds.length) {
+    const { data: vends, error } = await admin.from("vendedores").select("id, comision_limpieza_bazar, comision_perfumeria_0, comision_perfumeria_plus").in("id", vendIds)
+    if (error) throw new Error(error.message)
+    for (const v of vends || []) comisionesDe.set(v.id, v)
+  }
 
   // Líneas congeladas: vinculadas a un comprobante vivo (no anulado)
   const cbteIds = [...new Set(kardexRows.map((k) => k.comprobante_venta_id).filter(Boolean))] as string[]
@@ -216,12 +224,17 @@ export async function sincronizarKardexPedido(
   }
   const congelada = (k: any) => !opts.forzarVinculadas && !!k.comprobante_venta_id && vivos.has(k.comprobante_venta_id)
 
-  const detPorClave = new Map<string, any[]>()
+  // Una entrada por renglón y vendedor (casi siempre hay uno solo)
+  const detPorClave = new Map<string, Array<{ det: any; cantidad: number; vendedor: string | null }>>()
   for (const d of detalle) {
-    if (cantidadAFacturar(d) <= 0) continue
+    const total = cantidadAFacturar(d) // parcial: lo preparado, igual que el comprobante
+    if (total <= 0) continue
     const k = claveDe(d.articulo_id, d.es_bonificado === true)
     if (!detPorClave.has(k)) detPorClave.set(k, [])
-    detPorClave.get(k)!.push(d)
+    const partes = duenos.get(d) ?? {}
+    const ids = Object.keys(partes)
+    if (ids.length <= 1) detPorClave.get(k)!.push({ det: d, cantidad: total, vendedor: ids[0] ?? vendedorId })
+    else for (const [vendedor, cantidad] of Object.entries(repartir(total, partes))) detPorClave.get(k)!.push({ det: d, cantidad, vendedor })
   }
   const libresPorClave = new Map<string, any[]>()
   const clavesCongeladas = new Set<string>()
@@ -248,9 +261,9 @@ export async function sincronizarKardexPedido(
   for (const [clave, dets] of detPorClave) {
     const libres = libresPorClave.get(clave) || []
     for (let i = 0; i < dets.length; i++) {
-      const det = dets[i]
+      const { det, cantidad, vendedor } = dets[i]
       const art = det.articulos || {}
-      const valores = valoresLinea(det, vend, metodoPedido, listaPedido)
+      const valores = valoresLinea(det, (vendedor && comisionesDe.get(vendedor)) || null, metodoPedido, listaPedido, cantidad)
       const existente = libres[i]
       if (existente) {
         // Línea que apuntaba a un comprobante ANULADO: se desvincula (la
@@ -267,7 +280,7 @@ export async function sincronizarKardexPedido(
             ...valores,
             ...desvincular,
             cliente_id: pedido.cliente_id,
-            vendedor_id: vendedorId,
+            vendedor_id: vendedor,
             numero_pedido: pedido.numero_pedido ?? null,
             provincia_destino: cli.provincia ?? null,
           })
@@ -280,7 +293,7 @@ export async function sincronizarKardexPedido(
           .update({
             cantidad: valores.cantidad,
             precio_neto_unitario: Number(det.precio_base || 0),
-            ...(vendedorId ? { viajante_id: vendedorId } : {}),
+            ...(vendedor ? { viajante_id: vendedor } : {}),
           })
           .eq("kardex_id", existente.id)
           .eq("pagado", false)
@@ -300,7 +313,7 @@ export async function sincronizarKardexPedido(
             ...valores,
             descuentos_json: valores.descuentos_json ?? undefined,
             cliente_id: pedido.cliente_id,
-            vendedor_id: vendedorId,
+            vendedor_id: vendedor,
             provincia_destino: cli.provincia ?? null,
             pedido_id: pedidoId,
             numero_pedido: pedido.numero_pedido ?? null,

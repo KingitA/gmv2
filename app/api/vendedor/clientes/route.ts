@@ -29,7 +29,7 @@ export async function GET(request: Request) {
     let query = supabase
       .from("clientes")
       .select("id, nombre, razon_social, cuit, codigo_cliente, direccion, localidad, condicion_pago, metodo_facturacion, vendedor_id")
-      .in("vendedor_id", session.vendedorIds)
+      .overlaps("vendedores_ids", session.vendedorIds)
       .eq("activo", true)
       .order("nombre")
 
@@ -82,7 +82,7 @@ export async function GET(request: Request) {
     const { data: locs } = await supabase
       .from("clientes")
       .select("localidad")
-      .in("vendedor_id", session.vendedorIds)
+      .overlaps("vendedores_ids", session.vendedorIds)
       .eq("activo", true)
       .not("localidad", "is", null)
     const localidades = [...new Set((locs || []).map((l) => l.localidad).filter(Boolean))].sort()

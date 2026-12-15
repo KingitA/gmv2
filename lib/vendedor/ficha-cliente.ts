@@ -31,7 +31,7 @@ export async function cargarFichaCliente(supabase: any, session: SesionFicha, id
       "condicion_pago_tipo, plazo_dias, forma_pago, cheque_dias_desde, cheque_dias_hasta, codigo_postal"
     )
     .eq("id", id)
-    .in("vendedor_id", session.vendedorIds)
+    .overlaps("vendedores_ids", session.vendedorIds)
     .maybeSingle()
 
   if (!cliente) return null

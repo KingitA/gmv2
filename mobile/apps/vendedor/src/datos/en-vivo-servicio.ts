@@ -10,9 +10,10 @@ import type { ResultadoPedido } from "./cola"
 import type { AlmacenGuardados } from "./guardados"
 import { resguardoDe } from "./recuperacion"
 import {
-  comoPedidoNuevo, conCierre, conRechazo, conRespuesta, esEnVivo, firmaDe, hayQueBorrar, novedadDeOficina, opsDe, pedirEstado, planear,
-  TIPO_DESCARTAR, TIPO_VIVO, servidorSinActualizar, sinSubir, VIVO_VACIO, type OpVivo, type ResultadoVivo,
+  comoPedidoNuevo, conCierre, conCompartido, conRechazo, conRespuesta, esEnVivo, firmaDe, hayQueBorrar, novedadDeOficina, opsDe, pedirEstado, planear,
+  TIPO_DESCARTAR, TIPO_VIVO, servidorSinActualizar, sinSubir, VIVO_VACIO, type DatosRechazo, type OpVivo, type ResultadoVivo,
 } from "./en-vivo"
+import { condDeFila } from "./cond-servidor"
 import { preciosAl } from "./precios"
 
 /** Se juntan los toques de este rato en un guardado: en segundos en la oficina, sin un envío por toque. */
@@ -99,6 +100,14 @@ export class PedidoEnVivo {
   private async buscarNovedades(uid: string, b: Borrador) {
     if (!b.vivo?.pedidoId) return
     const fila = await this.rt.replica.una<PedidoVendedor>(DS.pedidos, b.vivo.pedidoId).catch(() => null)
+    const ped = fila?.pedido
+    if (ped?.compartido) {
+      const hoy = this.almacen.de(uid, b.clienteId)
+      if (hoy?.localId !== b.localId) return
+      const quedan = opsDe(await this.rt.outbox.noEnviados(), b.localId).length > 0
+      const n = conCompartido(hoy, { estado: ped.estado, numero_pedido: ped.numero_pedido, confirmo: ped.compartido.confirmo, cond: condDeFila(ped), obs: ped.observaciones || "" }, quedan)
+      if (n) return this.almacen.guardar(uid, n)
+    }
     if (fila?.pedido.estado !== "en_venta") return
     const renglones = fila.pedido.pedidos_detalle.filter((d) => !d.es_bonificado && Number(d.cantidad) > 0).map((d) => ({ articulo_id: d.articulo_id, cantidad: Number(d.cantidad) }))
     const actual = this.almacen.de(uid, b.clienteId)
@@ -159,7 +168,7 @@ export class PedidoEnVivo {
       if (viejo) {
         this.pausar()
         if (b) await this.almacen.guardar(uid, sinSubir(b))
-      } else if (b) await this.almacen.guardar(uid, conRechazo(b, (o.resultado as { codigo?: string } | null)?.codigo, o.error || "La oficina no pudo recibir este pedido."))
+      } else if (b) await this.almacen.guardar(uid, conRechazo(b, (o.resultado as { codigo?: string } | null)?.codigo, o.error || "La oficina no pudo recibir este pedido.", (o.resultado as { datos?: DatosRechazo } | null)?.datos))
       await this.rt.outbox.descartar(o.key)
     }
   }
@@ -277,7 +286,9 @@ export class PedidoEnVivo {
     const previo = this.almacen.de(uid, p.cliente_id)
     if (previo?.items.length && previo.localId !== p.local_id) return "ocupado"
     let b = borradorDeOperacion(p)
-    const codigo = (op.resultado as { codigo?: string } | null)?.codigo
+    const { codigo, datos } = (op.resultado ?? {}) as { codigo?: string; datos?: DatosRechazo | null }
+    // Compartido y cerrado: lo mío que ya estaba adentro queda allá, sigue solo lo que faltó
+    if (codigo === "PEDIDO_CERRADO" && datos?.compartido) b = conRechazo(b, codigo, "", { ...datos, pedido_id: datos.pedido_id ?? "compartido" })
     // La oficina lo eliminó o ya no se puede tocar: lo cargado sigue como pedido nuevo
     if (codigo === "PEDIDO_ELIMINADO" || (codigo === "PEDIDO_CERRADO" && !!p.en_vivo)) b = { ...comoPedidoNuevo(b), pedidoId: null, estadoPedido: null, condOriginal: null }
     const alta = await this.altaRechazada(p.cliente_id)

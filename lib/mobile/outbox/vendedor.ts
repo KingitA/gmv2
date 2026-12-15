@@ -29,9 +29,10 @@ import {
   guardarCondicionesPedido,
   softDeletePedido,
 } from "@/lib/actions/pedidos"
-import { ESTADO_LABEL, esPedidoEditable, estadoInicialPedidoVendedor, motivoBloqueo } from "@/lib/pedidos/estados"
+import { ESTADO_LABEL, ESTADOS_EDITABLES, esPedidoEditable, estadoInicialPedidoVendedor, motivoBloqueo } from "@/lib/pedidos/estados"
 import {
-  bonifCompleta, frenoGuardadoVivo, fusionarRegalos, fusionarRenglones, mismasCondiciones, mismosRenglones, type CambioRenglon, type RenglonServidor,
+  bonifCompleta, condTocada, conMiParte, frenoGuardadoVivo, fusionarObs, fusionarRegalos, fusionarRenglones, mismasCondiciones, mismosRenglones, quedaDeOtros, quienSoy, seSuma,
+  type CambioRenglon, type CandidatoCompartido, type EquipoDelPedido, type RenglonServidor, type Soy,
 } from "@/lib/pedidos/carrito-vivo"
 import { eliminarSiDescartado, esDescartadoPorVendedor, MARCA_DESCARTADO, preparacionEmpezada } from "@/lib/deposito/en-venta"
 import { leerFichaComercial } from "@/lib/pedidos/condiciones-pedido"
@@ -43,7 +44,7 @@ import { listasPermitidasDe } from "@/lib/vendedor/session"
 import type { BonifPedido } from "@/lib/pricing/segmento"
 import { vigenciaDelPedido } from "@/lib/vendedor/vigencia-precios"
 import type { FilaReplica } from "../contrato"
-import { conCaptura, type CapturaPedido } from "../contexto-captura"
+import { capturaActual, conCaptura, type CapturaPedido } from "../contexto-captura"
 import { insumosAFecha, verificarPreciosCapturados } from "../precios-integridad"
 import { cargarClientesVendedor, cargarCuentaCliente, cargarPedidosVendedor, cargarViajeVendedor, filasBilleteraCaja, vendedorIdsDe } from "../sync/vendedor"
 import { esUuid } from "../uuid"
@@ -96,7 +97,7 @@ async function parcheCliente(ctx: CtxOutbox, clienteId: string): Promise<ParcheR
 
 async function parchePedido(ctx: CtxOutbox, pedidoId: string): Promise<ParcheReplica> {
   const { vendedorIds } = await sesionVendedor(ctx)
-  const filas = await cargarPedidosVendedor(ctx.supabase, vendedorIds, [pedidoId])
+  const filas = await cargarPedidosVendedor(ctx, vendedorIds, [pedidoId])
   return { dataset: "vendedor_pedidos", upserts: filas, deletes: filas.length ? [] : [pedidoId] }
 }
 
@@ -178,6 +179,9 @@ interface PayloadPedido {
   items: ItemPedido[]
   cond?: CondPedido | null
   observaciones?: string | null
+  /** Cliente compartido: lo que el equipo conocía antes de los cambios de este vendedor (solo se aplica la diferencia) */
+  cond_base?: CondPedido | null
+  obs_base?: string | null
   /**
    * Hora (servidor) de los precios que el equipo tenía a la vista: la frescura más
    * VIEJA de sus datasets precios_*. Ver MOBILE.md §18 "Vigencia de precios".
@@ -295,25 +299,36 @@ async function esPrimerPedidoDeAltaEnLaCalle(ctx: CtxOutbox, clienteId: string, 
   return estadoInicialPedidoVendedor({ altaDesdeLaApp: true, pedidosPrevios: count ?? 0 }) === "en_revision"
 }
 
-async function exigirClienteDelVendedor(ctx: CtxOutbox, vendedorIds: string[], clienteId: string) {
-  const { data: cliente } = await ctx.supabase.from("clientes").select("id, nombre, activo, vendedor_id").eq("id", clienteId).maybeSingle()
+interface ClienteDelPedido { id: string; nombre: string; activo: boolean | null; vendedor_id: string | null; vendedor2_id: string | null; vendedores_ids: string[] | null }
+
+async function exigirClienteDelVendedor(ctx: CtxOutbox, vendedorIds: string[], clienteId: string): Promise<ClienteDelPedido> {
+  const { data, error } = await ctx.supabase.from("clientes").select("id, nombre, activo, vendedor_id, vendedor2_id, vendedores_ids").eq("id", clienteId).maybeSingle()
+  if (error) throw error // no se pudo leer: se reintenta, nunca se rechaza un pedido por esto
+  const cliente = data as ClienteDelPedido | null
   // (Cliente dado de alta en la calle cuya alta se rechazó, p. ej. CUIT repetido: el pedido no tiene a quién ir)
   if (!cliente) throw new RechazoNegocio("El cliente de este pedido no existe en el sistema (si lo diste de alta acá, revisá si el alta fue rechazada). El pedido no se cargó.")
   if (cliente.activo === false) throw new RechazoNegocio(`${cliente.nombre} fue dado de baja: el pedido no se puede tomar.`)
-  if (!ctx.sesion.roles.includes("admin") && !vendedorIds.includes(cliente.vendedor_id)) {
+  if (!ctx.sesion.roles.includes("admin") && !esMio(vendedorIds, cliente)) {
     throw new RechazoNegocio(`${cliente.nombre} ya no está asignado a vos: el pedido no se puede tomar.`)
   }
+  return cliente
+}
+const esMio = (vendedorIds: string[], x: { vendedores_ids?: string[] | null }) => (x.vendedores_ids ?? []).some((v) => vendedorIds.includes(v))
+
+/** Renglones del pedido; en uno compartido, con la cantidad que cargó ESTE vendedor (0 = es solo del otro). */
+async function filasDelPedido(ctx: CtxOutbox, pedidoId: string, soy: Soy | null) {
+  const { data, error } = await ctx.supabase.from("pedidos_detalle").select(`id, articulo_id, cantidad, es_bonificado${soy ? ", vendedores" : ""}`).eq("pedido_id", pedidoId)
+  if (error) throw error
+  return conMiParte((data || []) as RenglonServidor[], soy)
 }
 
 /**
  * Aplica los cambios del equipo (con `completo`, deja el pedido igual a ellos). Devuelve los
  * artículos que no se pudieron agregar por una regla (sin lista, sin precio); `estricto` rechaza.
  */
-async function fusionarEnPedido(ctx: CtxOutbox, pedidoId: string, cambios: CambioRenglon[], opts: { completo?: boolean; estricto?: boolean } = {}): Promise<ItemAfuera[]> {
+async function fusionarEnPedido(ctx: CtxOutbox, pedidoId: string, cambios: CambioRenglon[], soy: Soy | null, opts: { completo?: boolean; estricto?: boolean } = {}): Promise<ItemAfuera[]> {
   if (!cambios.length) return []
-  const { data: actuales, error } = await ctx.supabase.from("pedidos_detalle").select("id, articulo_id, cantidad, es_bonificado").eq("pedido_id", pedidoId)
-  if (error) throw error
-  const pasos = fusionarRenglones((actuales || []) as RenglonServidor[], cambios, opts)
+  const pasos = fusionarRenglones(await filasDelPedido(ctx, pedidoId, soy), cambios, opts)
   const afuera: ItemAfuera[] = []
   // Primero lo que suma: si se corta en el medio, al pedido le sobra algo pero nunca le falta
   for (const a of pasos.agregar) {
@@ -335,13 +350,25 @@ async function guardarCondicionPago(ctx: CtxOutbox, pedidoId: string, c: Partial
   if (error) console.error("[outbox vendedor] condición de pago del pedido:", error.message)
 }
 
+/** Pedido compartido: lista, método y descuentos que cambió este vendedor (condTocada). Lo ausente no se toca. */
+async function aplicarTocadas(pedidoId: string, cond: CondPedido) {
+  const c = {
+    ...("metodo_facturacion_pedido" in cond ? { metodo_facturacion_pedido: cond.metodo_facturacion_pedido || null } : {}),
+    ...("lista_precio_pedido_id" in cond ? { lista_precio_pedido_id: cond.lista_precio_pedido_id || null } : {}),
+    ...(cond.bonif_pedido ? { bonif_pedido: cond.bonif_pedido } : {}),
+    ...segsDelPayload(cond),
+  }
+  if (Object.keys(c).length) await aplicarCondicionesPedidoVendedor(pedidoId, c)
+}
+
 /**
  * Condiciones "solo este pedido" sobre un pedido que ya subió: lo que createPedido resuelve al
  * crear, acá se alinea con lo último que eligió el vendedor. En condiciones por proveedor/marca
  * y condición de pago: null = volver a lo de la ficha, ausente = no se toca.
  */
-async function alinearCondicionesVivo(ctx: CtxOutbox, pedidoId: string, clienteId: string, cond: CondPedido) {
-  await aplicarCondicionesPedidoVendedor(pedidoId, {
+async function alinearCondicionesVivo(ctx: CtxOutbox, pedidoId: string, clienteId: string, cond: CondPedido, soy: Soy | null) {
+  if (soy) await aplicarTocadas(pedidoId, cond)
+  else await aplicarCondicionesPedidoVendedor(pedidoId, {
     metodo_facturacion_pedido: cond.metodo_facturacion_pedido || null,
     lista_precio_pedido_id: cond.lista_precio_pedido_id || null,
     bonif_pedido: bonifCompleta(cond.bonif_pedido as Record<string, unknown> | null) as BonifPedido,
@@ -372,7 +399,7 @@ async function alinearCondicionesVivo(ctx: CtxOutbox, pedidoId: string, clienteI
  * Mercadería a regalar por cupo. Un cupo existe recién cuando algún renglón lo aporta: lo que
  * falta se agrega en cada guardado; sacar, solo si el vendedor cambió la elección.
  */
-async function alinearRegalos(ctx: CtxOutbox, pedidoId: string, cond: CondPedido | null | undefined, puedeSacar: boolean) {
+async function alinearRegalos(ctx: CtxOutbox, pedidoId: string, cond: CondPedido | null | undefined, puedeSacar: boolean, soy: Soy | null, base?: CondPedido | null) {
   const elegidos = (cond?.mercaderia_bonificada ?? []).filter((e) => e?.origen && Array.isArray(e.articulo_ids))
   if (!elegidos.length && !puedeSacar) return
   const { data, error } = await ctx.supabase.from("pedidos_detalle").select("id, articulo_id, es_bonificado, bonif_merc_origen").eq("pedido_id", pedidoId)
@@ -380,34 +407,153 @@ async function alinearRegalos(ctx: CtxOutbox, pedidoId: string, cond: CondPedido
   const filas = (data || []) as Array<{ id: string; articulo_id: string; es_bonificado: boolean | null; bonif_merc_origen: string | null }>
   const cupos = new Set(filas.filter((d) => !d.es_bonificado && d.bonif_merc_origen).map((d) => d.bonif_merc_origen!))
   const f = fusionarRegalos(filas.filter((d) => d.es_bonificado), elegidos, cupos)
-  if (puedeSacar) for (const id of f.eliminar) await eliminarItemPedido(id, pedidoId)
+  let sacar = puedeSacar ? f.eliminar : []
+  if (soy) {
+    // De los regalos, solo se sacan los que había elegido ESTE vendedor
+    const eran = new Set((base?.mercaderia_bonificada ?? []).flatMap((e) => (e.articulo_ids ?? []).map((a) => `${e.origen}|${a}`)))
+    sacar = sacar.filter((id) => { const d = filas.find((x) => x.id === id)!; return eran.has(`${d.bonif_merc_origen}|${d.articulo_id}`) })
+  }
+  // Los regalos son del pedido, no de un vendedor: se sacan enteros
+  const captura = capturaActual()
+  if (sacar.length) await (captura ? conCaptura({ ...captura, vendedorId: null }, sacarRegalos) : sacarRegalos())
   for (const a of f.agregar) await agregarItemBonificado(pedidoId, a.articulo_id, 0, a.origen)
+  async function sacarRegalos() { for (const id of sacar) await eliminarItemPedido(id, pedidoId) }
 }
 
-/** Lo que tiene el pedido en el servidor: con esto el equipo sabe qué subió y ve lo que cargó la oficina. */
-async function renglonesDelPedido(ctx: CtxOutbox, pedidoId: string) {
+/** Lo que tiene el pedido en el servidor (en uno compartido, SOLO lo de este vendedor): con esto el equipo sabe qué subió. */
+async function renglonesDelPedido(ctx: CtxOutbox, pedidoId: string, soy: Soy | null) {
   const { data, error } = await ctx.supabase
     .from("pedidos_detalle")
-    .select("id, articulo_id, cantidad, es_bonificado, articulos:articulo_id(descripcion, sku, unidades_por_bulto, imagen_url)")
+    .select(`id, articulo_id, cantidad, es_bonificado${soy ? ", vendedores" : ""}, articulos:articulo_id(descripcion, sku, unidades_por_bulto, imagen_url)`)
     .eq("pedido_id", pedidoId)
   if (error) throw error
-  return ((data || []) as any[]).filter((d) => !d.es_bonificado && Number(d.cantidad) > 0).map((d) => ({
+  return conMiParte((data || []) as any[], soy).filter((d) => !d.es_bonificado && Number(d.cantidad) > 0).map((d) => ({
     detalle_id: d.id as string, articulo_id: d.articulo_id as string, cantidad: Number(d.cantidad),
     descripcion: d.articulos?.descripcion ?? null, sku: d.articulos?.sku ?? null,
     unidades_por_bulto: d.articulos?.unidades_por_bulto ?? null, imagen_url: d.articulos?.imagen_url ?? null,
   }))
 }
 
-interface PedidoDelEquipo { id: string; numero_pedido: string | null; estado: string; eliminado_at: string | null; vendedor_id: string | null; cliente_id: string; descartado?: boolean }
+interface PedidoDelEquipo { id: string; numero_pedido: string | null; estado: string; eliminado_at: string | null; vendedor_id: string | null; vendedor2_id: string | null; vendedores_ids: string[] | null; movil_local_id: string | null; observaciones: string | null; cliente_id: string; descartado?: boolean }
+const COLS_PEDIDO_EQUIPO = "id, numero_pedido, estado, eliminado_at, vendedor_id, vendedor2_id, vendedores_ids, movil_local_id, cliente_id, observaciones"
 
-/** El pedido del equipo: por id si lo conoce, si no por movil_local_id. null = todavía no subió. */
+/** El pedido del equipo: por id si lo conoce, si no por el id con que lo tiene el teléfono. null = todavía no subió. */
 async function pedidoDelEquipo(ctx: CtxOutbox, localId: string, pedidoId?: string | null) {
-  const q = ctx.admin.from("pedidos").select("id, numero_pedido, estado, eliminado_at, vendedor_id, cliente_id, observaciones")
-  const { data, error } = await (pedidoId ? q.eq("id", pedidoId) : q.eq("movil_local_id", localId)).maybeSingle()
-  if (error) throw new Error(`pedido del equipo: ${error.message}`)
+  const buscar = async (col: string, v: string) => {
+    const { data, error } = await ctx.admin.from("pedidos").select(COLS_PEDIDO_EQUIPO).eq(col, v).maybeSingle()
+    if (error) throw new Error(`pedido del equipo: ${error.message}`)
+    return data as PedidoDelEquipo | null
+  }
+  let data: PedidoDelEquipo | null
+  if (pedidoId) data = await buscar("id", pedidoId)
+  else {
+    // Pedido de dos vendedores: cada teléfono lo conoce con su propio id
+    const { data: eq, error } = await ctx.admin.from("pedidos_equipos").select("pedido_id").eq("movil_local_id", localId).maybeSingle()
+    if (error) throw new Error(`pedidos_equipos: ${error.message}`)
+    data = eq ? await buscar("id", eq.pedido_id) : await buscar("movil_local_id", localId)
+  }
   // Descartado por el vendedor, esperando que el depósito devuelva lo que separó: para el equipo ya no existe
   if (data && esDescartadoPorVendedor(data)) return { ...data, estado: "eliminado", descartado: true } as PedidoDelEquipo
   return (data ?? null) as null | PedidoDelEquipo
+}
+
+// ─── Dos vendedores en un mismo pedido (docs/DOS-VENDEDORES.md) ──────────────
+
+const equiposDe = async (ctx: CtxOutbox, pedidoIds: string[]): Promise<EquipoDelPedido[]> => {
+  if (!pedidoIds.length) return []
+  const { data, error } = await ctx.admin.from("pedidos_equipos").select("movil_local_id, pedido_id, vendedor_id, confirmado_at").in("pedido_id", pedidoIds)
+  if (error) throw new Error(`pedidos_equipos: ${error.message}`)
+  return data || []
+}
+
+/** Anota con qué id conoce el pedido este teléfono (y, al confirmar, que este vendedor ya terminó). */
+async function registrarEquipo(ctx: CtxOutbox, localId: string, pedidoId: string, soy: Soy, confirmo = false) {
+  const { error } = await ctx.admin.from("pedidos_equipos").upsert(
+    { movil_local_id: localId, pedido_id: pedidoId, vendedor_id: soy.yo, ...(confirmo ? { confirmado_at: new Date().toISOString() } : {}) },
+    { onConflict: "movil_local_id" },
+  )
+  if (error) throw new Error(`pedidos_equipos: ${error.message}`)
+}
+
+/** El otro vendedor, si ya confirmó este pedido (nombre). */
+async function confirmoElOtro(ctx: CtxOutbox, pedidoId: string, soy: Soy): Promise<string | null> {
+  const otro = (await equiposDe(ctx, [pedidoId])).find((x) => x.confirmado_at && x.vendedor_id !== soy.yo)
+  if (!otro) return null
+  const { data } = await ctx.supabase.from("vendedores").select("nombre").eq("id", otro.vendedor_id).maybeSingle()
+  return data?.nombre || "El otro vendedor"
+}
+
+/** El pedido abierto del cliente al que se suma lo de este vendedor (seSuma): el más reciente. */
+async function pedidoParaSumarse(ctx: CtxOutbox, clienteId: string, soy: Soy): Promise<PedidoDelEquipo | null> {
+  const { data, error } = await ctx.admin.from("pedidos").select(`${COLS_PEDIDO_EQUIPO}, created_at`)
+    .eq("cliente_id", clienteId).is("eliminado_at", null).in("estado", [...ESTADOS_EDITABLES]).order("created_at", { ascending: false })
+  if (error) throw new Error(`pedidos del cliente: ${error.message}`)
+  const abiertos = (data || []) as PedidoDelEquipo[]
+  const equipos = await equiposDe(ctx, abiertos.map((p) => p.id))
+  return abiertos.find((p) => seSuma(p as CandidatoCompartido, equipos, soy.yo, esPedidoEditable, esDescartadoPorVendedor)) ?? null
+}
+
+interface Ubicado { ped: PedidoDelEquipo | null; soy: Soy | null; soltar: () => Promise<void> }
+
+/**
+ * A qué pedido va lo que manda el equipo. Cliente de un solo vendedor: el suyo o uno nuevo, como
+ * siempre. Compartido: el que ya conoce, si no el que está abierto, y si hay que CREARLO pide
+ * turno (si lo tiene el otro teléfono, error transitorio: reintenta y lo encuentra creado).
+ */
+async function ubicarPedido(ctx: CtxOutbox, vendedorIds: string[], cliente: ClienteDelPedido, p: { local_id: string; pedido_id?: string | null; fijo?: boolean }): Promise<Ubicado> {
+  let ped = await pedidoDelEquipo(ctx, p.local_id, p.pedido_id)
+  const soy = quienSoy(vendedorIds, cliente.vendedor2_id ? cliente : ped)
+  let soltar = async () => {}
+  if (!soy) return { ped, soy, soltar }
+  // El otro lo descartó antes de que yo tuviera algo adentro: no me lo eliminaron a mí, sigo en otro
+  const ido = !!ped && (ped.estado === "eliminado" || !!ped.eliminado_at)
+  if (ido && !p.fijo && ped!.movil_local_id !== p.local_id && !(await filasDelPedido(ctx, ped!.id, soy)).some((d) => !d.es_bonificado && Number(d.cantidad) > 0)) ped = null
+  else if (ido || (!ped && p.fijo)) return { ped, soy, soltar }
+  ped ??= await pedidoParaSumarse(ctx, cliente.id, soy)
+  if (!ped) {
+    const { data: turno, error } = await ctx.admin.rpc("pedido_compartido_turno", { p_cliente: cliente.id, p_local: p.local_id })
+    if (error) throw new Error(`turno del pedido compartido: ${error.message}`)
+    if (!turno) throw new Error("El otro vendedor está creando el pedido en este momento: se reintenta solo.")
+    soltar = async () => {
+      const { error: e } = await ctx.admin.rpc("pedido_compartido_turno_soltar", { p_cliente: cliente.id, p_local: p.local_id })
+      if (e) console.error("[outbox vendedor] soltar turno (vence solo):", e.message)
+    }
+    try {
+      ped = (await pedidoDelEquipo(ctx, p.local_id).then((x) => (x?.eliminado_at || x?.estado === "eliminado" ? null : x))) ?? (await pedidoParaSumarse(ctx, cliente.id, soy))
+    } catch (e) {
+      await soltar()
+      throw e
+    }
+  }
+  if (ped) await registrarEquipo(ctx, p.local_id, ped.id, soy)
+  return { ped, soy: ped ? { ...soy, principal: ped.vendedor_id } : soy, soltar }
+}
+
+/** Captura mínima para trabajar con la PARTE de un vendedor fuera de un guardado (descartar, eliminar). */
+async function comoVendedor<T>(ctx: CtxOutbox, clienteId: string, localId: string | null, soy: Soy, fn: () => Promise<T>): Promise<T> {
+  const vigenciaAt = new Date().toISOString()
+  const r = await insumosAFecha(ctx.admin, clienteId, ["00000000-0000-0000-0000-000000000000"], vigenciaAt)
+  return conCaptura({ clienteId, vigenciaAt, insumos: r.insumos, articulos: new Map(), localId, vendedorId: soy.yo }, fn)
+}
+
+/**
+ * Descartar o eliminar en un pedido compartido: saca SOLO lo de este vendedor. El pedido se
+ * elimina únicamente si no queda nada del otro ni de la oficina. true = se eliminó.
+ */
+async function sacarLoMio(ctx: CtxOutbox, ped: { id: string; cliente_id: string; estado: string; vendedor_id: string | null }, soy: Soy, localId: string | null): Promise<boolean> {
+  const { data, error } = await ctx.supabase.from("pedidos_detalle").select("id, articulo_id, cantidad, es_bonificado, vendedores").eq("pedido_id", ped.id)
+  if (error) throw error
+  const filas = (data || []) as Array<RenglonServidor & { vendedores: Record<string, number> | null }>
+  // Ningún renglón con dueño: es de antes de compartir el cliente, entero del vendedor del pedido
+  const deAntes = !filas.some((d) => d.vendedores) && soy.yo === ped.vendedor_id
+  return comoVendedor(ctx, ped.cliente_id, localId, soy, async () => {
+    if (deAntes || !quedaDeOtros(filas, soy)) {
+      if (ped.estado !== "en_venta" || !(await descartarConMercaderiaSeparada(ctx, ped.id))) await softDeletePedido(ped.id)
+      return true
+    }
+    for (const d of filas) if (!d.es_bonificado && Number(d.vendedores?.[soy.yo]) > 0) await eliminarItemPedido(d.id, ped.id, { deVendedor: true })
+    return false
+  })
 }
 
 interface PayloadVivo {
@@ -422,6 +568,9 @@ interface PayloadVivo {
   cond_cambio?: boolean
   /** Ausente = no cambió */
   observaciones?: string | null
+  /** Cliente compartido: lo que el equipo conocía antes (solo se aplica la diferencia) */
+  cond_base?: CondPedido | null
+  obs_base?: string | null
   precios_al?: string | null
 }
 
@@ -432,15 +581,28 @@ interface PayloadVivo {
  * los artículos sin lista, método o precio quedan afuera y se informan.
  */
 async function aplicarVivo(ctx: CtxOutbox, m: { payload: PayloadVivo; capturado_at: string }) {
-  const p = m.payload
   const { vendedorIds } = await sesionVendedor(ctx)
-  await exigirClienteDelVendedor(ctx, vendedorIds, p.cliente_id)
+  const cliente = await exigirClienteDelVendedor(ctx, vendedorIds, m.payload.cliente_id)
+  const u = await ubicarPedido(ctx, vendedorIds, cliente, m.payload)
+  try {
+    return await guardarVivo(ctx, m, vendedorIds, u)
+  } finally {
+    await u.soltar()
+  }
+}
 
-  const previo = await pedidoDelEquipo(ctx, p.local_id, p.pedido_id)
-  if (p.pedido_id && !previo) throw new RechazoNegocio("La oficina eliminó el pedido mientras lo cargabas. Lo que tenés en el equipo no se perdió.", "PEDIDO_ELIMINADO")
+async function guardarVivo(ctx: CtxOutbox, m: { payload: PayloadVivo; capturado_at: string }, vendedorIds: string[], { ped: previo, soy }: Ubicado) {
+  const p = m.payload
+  if (p.pedido_id && !previo && !soy) throw new RechazoNegocio("La oficina eliminó el pedido mientras lo cargabas. Lo que tenés en el equipo no se perdió.", "PEDIDO_ELIMINADO")
   if (previo && previo.cliente_id !== p.cliente_id) throw new RechazoNegocio("El pedido es de otro cliente.")
-  const freno = frenoGuardadoVivo(previo, esPedidoEditable, (e) => ESTADO_LABEL[e] || e)
-  if (freno) throw new RechazoNegocio(freno.mensaje, freno.codigo, { estado: previo!.estado, numero_pedido: previo!.numero_pedido })
+  const confirmo = soy && previo && previo.estado !== "en_venta" ? await confirmoElOtro(ctx, previo.id, soy) : null
+  const freno = frenoGuardadoVivo(previo, esPedidoEditable, (e) => ESTADO_LABEL[e] || e, confirmo)
+  if (freno) {
+    throw new RechazoNegocio(freno.mensaje, freno.codigo, {
+      estado: previo!.estado, numero_pedido: previo!.numero_pedido,
+      ...(soy ? { compartido: true, pedido_id: previo!.id, renglones: previo!.eliminado_at || previo!.descartado ? [] : await renglonesDelPedido(ctx, previo!.id, soy) } : {}),
+    })
+  }
 
   const cond = p.cond ?? {}
   if (p.cond_cambio) {
@@ -461,6 +623,7 @@ async function aplicarVivo(ctx: CtxOutbox, m: { payload: PayloadVivo; capturado_
   const captura: CapturaPedido = {
     clienteId: p.cliente_id, vigenciaAt, insumos: reconstruido.insumos, articulos: arts,
     localId: p.local_id, fecha: fechaArgentina(m.capturado_at),
+    ...(soy ? { vendedorId: soy.yo } : {}),
   }
   const afuera = new Set<string>()
 
@@ -468,7 +631,7 @@ async function aplicarVivo(ctx: CtxOutbox, m: { payload: PayloadVivo; capturado_
     if (previo) {
       if (p.cond_cambio) {
         try {
-          await alinearCondicionesVivo(ctx, previo.id, p.cliente_id, cond)
+          await alinearCondicionesVivo(ctx, previo.id, p.cliente_id, soy ? condTocada(cond, p.cond_base) : cond, soy)
         } catch (e) {
           // Condiciones a medio elegir (lista sin método…): se cierran al confirmar
           if (!esErrorReglaPedido(e)) throw e
@@ -477,20 +640,19 @@ async function aplicarVivo(ctx: CtxOutbox, m: { payload: PayloadVivo; capturado_
       // Vaciar un pedido es SOLO con "Descartar": un carrito vacío que llega así es un error del
       // equipo, nunca una orden de borrar todo (Juan 15/12/2026)
       if (!suman.length && p.cambios.length) {
-        const { data: hay, error } = await ctx.supabase.from("pedidos_detalle").select("id, articulo_id, cantidad, es_bonificado").eq("pedido_id", previo.id)
-        if (error) throw error
-        const vivos = ((hay || []) as RenglonServidor[]).filter((d) => !d.es_bonificado && Number(d.cantidad) > 0)
+        const vivos = (await filasDelPedido(ctx, previo.id, soy)).filter((d) => !d.es_bonificado && Number(d.cantidad) > 0)
         const pasos = fusionarRenglones(vivos, p.cambios)
         if (pasos.eliminar.length && pasos.eliminar.length >= vivos.length) {
           throw new RechazoNegocio("Este guardado dejaba el pedido vacío: no se aplicó. Si el pedido no va, usá Descartar.", "CARRITO_VACIO")
         }
       }
-      for (const a of await fusionarEnPedido(ctx, previo.id, p.cambios)) afuera.add(a.articulo_id)
+      for (const a of await fusionarEnPedido(ctx, previo.id, p.cambios, soy)) afuera.add(a.articulo_id)
       if (p.observaciones !== undefined) {
-        const { error } = await ctx.supabase.from("pedidos").update({ observaciones: p.observaciones?.trim() || null }).eq("id", previo.id)
+        const obs = soy ? fusionarObs(previo.observaciones, p.observaciones, p.obs_base) : p.observaciones?.trim()
+        const { error } = await ctx.supabase.from("pedidos").update({ observaciones: obs || null }).eq("id", previo.id)
         if (error) throw error
       }
-      await alinearRegalos(ctx, previo.id, cond, !!p.cond_cambio && "mercaderia_bonificada" in cond)
+      await alinearRegalos(ctx, previo.id, cond, !!p.cond_cambio && "mercaderia_bonificada" in cond, soy, p.cond_base)
       return previo
     }
     // createPedido rechaza el pedido ENTERO por un artículo sin lista, método o precio: se crea
@@ -515,6 +677,7 @@ async function aplicarVivo(ctx: CtxOutbox, m: { payload: PayloadVivo; capturado_
         ...overridesDe(cond),
         ...(cond.mercaderia_bonificada?.length ? { mercaderia_bonificada: cond.mercaderia_bonificada } : {}),
       })
+      if (soy) await registrarEquipo(ctx, p.local_id, nuevo.id, soy)
       if (cond.condicion_pago_pedido) await guardarCondicionPago(ctx, nuevo.id, cond.condicion_pago_pedido)
       return { id: nuevo.id, numero_pedido: nuevo.numero_pedido ?? null }
     } catch (e) {
@@ -527,7 +690,9 @@ async function aplicarVivo(ctx: CtxOutbox, m: { payload: PayloadVivo; capturado_
   return {
     pedido_id: ped?.id ?? null,
     numero_pedido: ped?.numero_pedido ?? null,
-    renglones: ped ? await renglonesDelPedido(ctx, ped.id) : [],
+    renglones: ped ? await renglonesDelPedido(ctx, ped.id, soy) : [],
+    // Compartido: al instante se ve lo que cargó el otro (va en la fila de "Mis pedidos")
+    ...(soy ? { compartido: true, ...(ped ? { replica: await parches(() => parchePedido(ctx, ped.id)) } : {}) } : {}),
     /** Artículos que la oficina todavía no ve: les falta lista, método o precio */
     sin_cotizar: [...afuera],
   }
@@ -566,7 +731,17 @@ const pedidoDescartarVivo: HandlerDef<{ local_id: string; pedido_id?: string | n
     const { vendedorIds } = await sesionVendedor(ctx)
     const ped = await pedidoDelEquipo(ctx, m.payload.local_id, m.payload.pedido_id)
     if (!ped) return { ya_eliminado: true }
-    if (!ctx.sesion.roles.includes("admin") && !vendedorIds.includes(ped.vendedor_id || "")) throw new RechazoNegocio("El pedido no está asignado a vos.")
+    if (!ctx.sesion.roles.includes("admin") && !esMio(vendedorIds, ped)) throw new RechazoNegocio("El pedido no está asignado a vos.")
+    const soy = quienSoy(vendedorIds, ped)
+    if (soy && ped.estado !== "eliminado" && !ped.eliminado_at) {
+      const n = ped.numero_pedido ? ` Nº ${ped.numero_pedido}` : ""
+      if (!esPedidoEditable(ped.estado)) throw new RechazoNegocio(`El pedido${n} ya está ${(ESTADO_LABEL[ped.estado] || ped.estado).toLowerCase()}: lo que habías subido sigue en el pedido. Si no va, avisales.`, "PEDIDO_CERRADO")
+      if (ped.estado !== "en_venta" && !(await equiposDe(ctx, [ped.id])).some((x) => x.confirmado_at)) throw new RechazoNegocio(`La oficina ya tomó el pedido${n} (${ESTADO_LABEL[ped.estado] || ped.estado}): no se sacó nada. Si no va, avisales.`, "PEDIDO_TOMADO")
+      const eliminado = await sacarLoMio(ctx, ped, soy, m.payload.local_id)
+      const { error } = await ctx.admin.from("pedidos_equipos").delete().eq("movil_local_id", m.payload.local_id)
+      if (error) throw new Error(`pedidos_equipos: ${error.message}`)
+      return { pedido_id: ped.id, replica: eliminado ? [{ dataset: "vendedor_pedidos", upserts: [], deletes: [ped.id] }] : await parches(() => parchePedido(ctx, ped.id)) }
+    }
     if (ped.estado !== "eliminado" && !ped.eliminado_at) {
       if (ped.estado !== "en_venta") {
         throw new RechazoNegocio(`La oficina ya tomó el pedido${ped.numero_pedido ? ` Nº ${ped.numero_pedido}` : ""} (${ESTADO_LABEL[ped.estado] || ped.estado}): no se eliminó. Si no va, avisales.`, "PEDIDO_TOMADO")
@@ -617,17 +792,25 @@ function separarItems(p: PayloadPedido, articulos: Map<string, any>, motor: Retu
 async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; capturado_at: string; idempotency_key: string; device_id: string; tipo: string; app_version?: string }) {
   const p = m.payload
   const sesion = await sesionVendedor(ctx)
-  await exigirClienteDelVendedor(ctx, sesion.vendedorIds, p.cliente_id)
-
-  // ¿Ya existe? (reintento tras un corte, o re-edición de un pedido que sí había llegado)
-  let pedidoId: string | null = p.pedido_id || (p.en_vivo && p.pedido_vivo_id) || null
-  if (!pedidoId) {
-    const { data: previo, error } = await ctx.admin.from("pedidos").select("id").eq("movil_local_id", p.local_id).maybeSingle()
-    // Sin la migración 20260921_mobile_vendedor.sql no hay forma segura de no duplicar:
-    // queda pendiente en el equipo (nada se pierde) hasta que se aplique.
-    if (error) throw new Error(`pedidos.movil_local_id: ${error.message}`)
-    pedidoId = previo?.id ?? null
+  const cliente = await exigirClienteDelVendedor(ctx, sesion.vendedorIds, p.cliente_id)
+  // ¿Ya existe? (reintento tras un corte, re-edición de un pedido que sí había llegado, o uno
+  // que está levantando el otro vendedor). Si no se puede saber, queda pendiente en el equipo.
+  const u = await ubicarPedido(ctx, sesion.vendedorIds, cliente, { local_id: p.local_id, pedido_id: p.pedido_id || (p.en_vivo && p.pedido_vivo_id) || null, fijo: !!p.pedido_id })
+  try {
+    return await guardarPedido(ctx, m, sesion, u)
+  } finally {
+    await u.soltar()
   }
+}
+
+async function guardarPedido(
+  ctx: CtxOutbox, m: { payload: PayloadPedido; capturado_at: string; idempotency_key: string; device_id: string; tipo: string; app_version?: string },
+  sesion: { vendedorIds: string[] }, { ped: previo, soy }: Ubicado,
+) {
+  const p = m.payload
+  let pedidoId: string | null = previo?.id ?? p.pedido_id ?? (soy ? null : (p.en_vivo && p.pedido_vivo_id) || null)
+  let obsActual: string | null = null
+  let estadoPrevio: string | null = null
   let listaActualPedido: string | null = null
   let listasActualesPedido: string[] = []
   /** Se está CERRANDO un carrito que ya estaba arriba "en_venta" (no es una edición) */
@@ -641,19 +824,30 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
       )
     }
     if (ped.cliente_id !== p.cliente_id) throw new RechazoNegocio("El pedido es de otro cliente.")
+    obsActual = ped.observaciones
+    estadoPrevio = ped.estado
     if (!esPedidoEditable(ped.estado)) {
       // Reintento de una confirmación que SÍ había llegado (se perdió la respuesta y el depósito
       // ya lo terminó): el pedido está entero, no hay nada que rechazar ni que tocar
-      const renglones = await renglonesDelPedido(ctx, ped.id)
+      const renglones = await renglonesDelPedido(ctx, ped.id, soy)
       if (p.en_vivo && mismosRenglones(renglones, p.items)) {
+        if (soy) await registrarEquipo(ctx, p.local_id, ped.id, soy, true)
         return { pedido_id: ped.id, numero_pedido: ped.numero_pedido, total: Number(ped.total) || 0, creado: false, confirmado: true, renglones, afuera: [], sacados: [] }
       }
+    }
+    if (!esPedidoEditable(ped.estado) && soy && !p.pedido_id) {
+      const n = ped.numero_pedido ? ` Nº ${ped.numero_pedido}` : ""
+      throw new RechazoNegocio(`El pedido${n} que compartís ya está ${(ESTADO_LABEL[ped.estado] || ped.estado).toLowerCase()} y no se le puede sumar nada. Lo que faltó sigue en este equipo: tocá Editar para mandarlo como pedido nuevo.`, "PEDIDO_CERRADO", { compartido: true, renglones: await renglonesDelPedido(ctx, ped.id, soy) })
     }
     if (!esPedidoEditable(ped.estado)) throw new RechazoNegocio(motivoBloqueo(ped.estado) || "El pedido ya no se puede modificar.", "PEDIDO_CERRADO")
     cierraCarrito = ped.estado === "en_venta" && p.confirmar !== false
     listaActualPedido = ped.lista_precio_pedido_id ?? null
     listasActualesPedido = [ped.lista_limpieza_pedido_id, ped.lista_perf0_pedido_id, ped.lista_perf_plus_pedido_id].filter(Boolean)
   }
+
+  /** Condiciones a aplicar sobre un pedido que ya está: en uno compartido, solo las que cambió este vendedor */
+  const condAplicar: CondPedido = soy ? condTocada(p.cond, p.cond_base) : p.cond ?? {}
+  const obsAplicar = soy ? fusionarObs(obsActual, p.observaciones, p.obs_base) : p.observaciones ?? ""
 
   // Lista "solo este pedido": solo las del vendedor (Neco + las de sus viajantes).
   // La que el pedido ya tenía (p. ej. puesta desde el ERP) se acepta al editar.
@@ -718,6 +912,7 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
     articulos,
     localId: p.local_id,
     fecha: fechaArgentina(m.capturado_at),
+    ...(soy ? { vendedorId: soy.yo } : {}),
   }
 
   const creado = !pedidoId
@@ -733,7 +928,7 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
   const cambios = (): CambioRenglon[] => items.map((i) => ({ articulo_id: i.articulo_id, cantidad: Number(i.cantidad), detalle_id: i.detalle_id }))
   /** Deja el pedido IGUAL a lo que mandó el equipo. Con la app nueva, lo que no puede entrar queda afuera. */
   const igualarRenglones = async (id: string) => {
-    const no = await fusionarEnPedido(ctx, id, cambios(), { completo: true, estricto: !p.acepta_parcial })
+    const no = await fusionarEnPedido(ctx, id, cambios(), soy, { completo: true, estricto: !p.acepta_parcial })
     if (!no.length) return
     afuera.push(...no)
     items = items.filter((i) => !no.some((a) => a.articulo_id === i.articulo_id))
@@ -742,7 +937,7 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
   /** El pedido pasa a la oficina SOLO si entró entero. Si no, sigue "en_venta" y el equipo lo conserva. */
   const exigirEntero = async (id: string) => {
     for (let vuelta = 0; ; vuelta++) {
-      if (mismosRenglones(await renglonesDelPedido(ctx, id), items)) return
+      if (mismosRenglones(await renglonesDelPedido(ctx, id, soy), items)) return
       if (vuelta === 1) throw new RechazoNegocio("El pedido no entró completo en el sistema. Sigue entero en este equipo: tocá Reintentar.", "INCOMPLETO")
       await igualarRenglones(id)
     }
@@ -750,8 +945,11 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
   // Lo que cargó la oficina y no está en el carrito: se saca (manda la app) y se le cuenta al vendedor
   const conocidos = new Set([...p.items.map((i) => i.articulo_id), ...(p.quitados ?? [])])
   const sacados = pedidoId && p.acepta_parcial
-    ? (await renglonesDelPedido(ctx, pedidoId)).filter((r) => !conocidos.has(r.articulo_id)).map((r) => ({ articulo_id: r.articulo_id, descripcion: r.descripcion, cantidad: r.cantidad }))
+    ? (await renglonesDelPedido(ctx, pedidoId, soy)).filter((r) => !conocidos.has(r.articulo_id)).map((r) => ({ articulo_id: r.articulo_id, descripcion: r.descripcion, cantidad: r.cantidad }))
     : []
+  // Compartido: este vendedor ya terminó con este pedido, lo próximo que cargue es otro. Se anota
+  // ANTES del cambio de estado, que es con lo que se entera el teléfono del otro.
+  const yaTermino = async (id: string) => { if (soy) await registrarEquipo(ctx, p.local_id, id, soy, true) }
   const resultado = await conCaptura(captura, async () => {
    try {
     if (!pedidoId) {
@@ -766,9 +964,11 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
         ...(Array.isArray(p.cond?.mercaderia_bonificada) && p.cond!.mercaderia_bonificada!.length ? { mercaderia_bonificada: p.cond!.mercaderia_bonificada! } : {}),
       })
       pedidoId = pedido.id as string
+      if (soy) await registrarEquipo(ctx, p.local_id, pedidoId, soy)
       // Si se cortó antes de acá, el reintento lo encuentra "en_venta" (movil_local_id), completa
       // los renglones que falten y lo confirma por la rama de abajo.
       await exigirEntero(pedidoId)
+      await yaTermino(pedidoId)
       const { error } = await ctx.supabase.from("pedidos").update({ estado: estadoInicial }).eq("id", pedidoId).eq("estado", "en_venta")
       if (error) throw error
       return { numero_pedido: pedido.numero_pedido as string | null, total: Number(pedido.total) }
@@ -782,13 +982,14 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
       }
       // Lo que no va se saca ANTES de mover condiciones: un artículo sin precio haría fallar el repreciado
       const van = new Set(items.map((i) => i.articulo_id))
-      for (const r of await renglonesDelPedido(ctx, pedidoId)) if (!van.has(r.articulo_id)) await eliminarItemPedido(r.detalle_id, pedidoId, { deVendedor: true })
-      if (!p.sin_cambios?.cond) await alinearCondicionesVivo(ctx, pedidoId, p.cliente_id, p.cond ?? {})
+      for (const r of await renglonesDelPedido(ctx, pedidoId, soy)) if (!van.has(r.articulo_id)) await eliminarItemPedido(r.detalle_id, pedidoId, { deVendedor: true })
+      if (!p.sin_cambios?.cond) await alinearCondicionesVivo(ctx, pedidoId, p.cliente_id, condAplicar, soy)
       await igualarRenglones(pedidoId)
-      await alinearRegalos(ctx, pedidoId, p.cond, !p.sin_cambios?.cond)
+      await alinearRegalos(ctx, pedidoId, p.cond, !p.sin_cambios?.cond, soy, p.cond_base)
       await exigirEntero(pedidoId)
+      await yaTermino(pedidoId)
       const r = await confirmarPedidoVendedor(pedidoId, {
-        ...(p.sin_cambios?.obs ? {} : { observaciones: p.observaciones ?? "" }),
+        ...(p.sin_cambios?.obs ? {} : { observaciones: obsAplicar }),
         a_revision: estadoInicial === "en_revision",
       })
       return { numero_pedido: r.numero_pedido, total: Number(r.total) }
@@ -802,7 +1003,8 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
       }
       if (Object.keys(segCols).length) await ctx.supabase.from("pedidos").update(segCols).eq("id", pedidoId)
     }
-    await aplicarCondicionesPedidoVendedor(pedidoId, {
+    if (soy) await aplicarTocadas(pedidoId, condAplicar)
+    else await aplicarCondicionesPedidoVendedor(pedidoId, {
       metodo_facturacion_pedido: p.cond?.metodo_facturacion_pedido || null,
       lista_precio_pedido_id: p.cond?.lista_precio_pedido_id || null,
       bonif_pedido: p.cond?.bonif_pedido || null,
@@ -815,9 +1017,10 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
       const { data: ped } = await ctx.supabase.from("pedidos").select("numero_pedido, total").eq("id", pedidoId).maybeSingle()
       return { numero_pedido: (ped?.numero_pedido ?? null) as string | null, total: Number(ped?.total) || 0 }
     }
+    await yaTermino(pedidoId)
     const r = await confirmarPedidoVendedor(pedidoId, {
-      observaciones: p.observaciones ?? "",
-      metodo_facturacion_pedido: p.cond?.metodo_facturacion_pedido || "",
+      observaciones: obsAplicar,
+      ...(soy ? {} : { metodo_facturacion_pedido: p.cond?.metodo_facturacion_pedido || "" }),
       a_revision: estadoInicial === "en_revision",
     })
     return { numero_pedido: r.numero_pedido, total: Number(r.total) }
@@ -827,12 +1030,14 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
     throw e
    }
   })
+  if (p.confirmar === false && estadoPrevio !== "en_venta") await yaTermino(pedidoId!)
 
   // Condición de pago solo este pedido (fase 4): pisa la copiada de la ficha. Best effort:
   // si algo falla el pedido igual queda tomado (con la condición de la ficha).
   // (Pedido en vivo que ya estaba arriba: la aplicó alinearCondicionesVivo, si cambió.)
-  if (p.cond?.condicion_pago_pedido && typeof p.cond.condicion_pago_pedido === "object" && (creado || !p.en_vivo)) {
-    await guardarCondicionPago(ctx, pedidoId!, p.cond.condicion_pago_pedido)
+  const condPago = (creado ? p.cond : condAplicar)?.condicion_pago_pedido
+  if (condPago && typeof condPago === "object" && (creado || !p.en_vivo)) {
+    await guardarCondicionPago(ctx, pedidoId!, condPago)
   }
 
   // Levantado desde un viaje del calendario: queda en ese viaje. Si ya no se puede (salió,
@@ -855,7 +1060,7 @@ async function aplicarPedido(ctx: CtxOutbox, m: { payload: PayloadPedido; captur
     precios_verificados: verificacion ? verificacion.ok : null,
     /** Con esto el equipo comprueba que el pedido está entero antes de borrar su copia */
     confirmado: p.confirmar !== false,
-    renglones: await renglonesDelPedido(ctx, pedidoId!),
+    renglones: await renglonesDelPedido(ctx, pedidoId!, soy),
     afuera,
     sacados,
     replica: await parches(
@@ -886,13 +1091,15 @@ const pedidoEliminar: HandlerDef<{ pedido_id: string }> = {
   validar: (p) => (esUuid(p?.pedido_id) ? null : "Pedido inválido"),
   async aplicar(ctx, m) {
     const { vendedorIds } = await sesionVendedor(ctx)
-    const { data: ped } = await ctx.supabase.from("pedidos").select("id, estado, vendedor_id, cliente_id").eq("id", m.payload.pedido_id).maybeSingle()
+    const { data: ped } = await ctx.supabase.from("pedidos").select("id, estado, vendedor_id, vendedor2_id, vendedores_ids, cliente_id").eq("id", m.payload.pedido_id).maybeSingle()
     if (!ped) return { ya_eliminado: true, replica: [{ dataset: "vendedor_pedidos", upserts: [], deletes: [m.payload.pedido_id] }] }
-    if (!ctx.sesion.roles.includes("admin") && !vendedorIds.includes(ped.vendedor_id)) throw new RechazoNegocio("El pedido no está asignado a vos.")
+    if (!ctx.sesion.roles.includes("admin") && !esMio(vendedorIds, ped)) throw new RechazoNegocio("El pedido no está asignado a vos.")
+    const soy = quienSoy(vendedorIds, ped)
     if (ped.estado !== "eliminado") {
       if (!esPedidoEditable(ped.estado)) throw new RechazoNegocio(motivoBloqueo(ped.estado) || "El pedido ya no se puede eliminar.")
       try {
-        await softDeletePedido(ped.id)
+        if (soy) await sacarLoMio(ctx, ped, soy, null)
+        else await softDeletePedido(ped.id)
       } catch (e: any) {
         // Única regla de negocio propia de softDeletePedido: comprobante vivo
         if (/comprobante/i.test(e?.message || "")) throw new RechazoNegocio(e.message)

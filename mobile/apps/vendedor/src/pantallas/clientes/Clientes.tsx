@@ -8,6 +8,7 @@ import { useClientes } from "../../datos/hooks"
 import { Pantalla, SinDescargar, SinEnviar, formatCurrency, useAvisoEntrante, useToast, useBusqueda } from "../../ui"
 import { saldoVisible } from "../../datos/saldo"
 import { fechaCorta } from "@gm/formato"
+import { Compartido } from "../pedido-nuevo/LoDelOtro"
 import { pasaFiltroDeuda, resumenDeuda, textoCondicionCliente, type FiltroDeuda } from "../../datos/condicion-pago"
 
 // Port de app/vendedor/clientes/page.tsx y app/vendedor/pago/page.tsx.
@@ -151,6 +152,7 @@ export function Clientes() {
                   <div className="min-w-0">
                     <p className="flex items-center gap-2 font-bold text-gray-900">
                       <span className="truncate">{c.nombre}</span>
+                      <Compartido con={c.compartido_con} corto />
                       {c.sinEnviar && <SinEnviar />}
                     </p>
                     <p className="truncate text-sm text-gray-500">{[c.direccion, c.localidad].filter(Boolean).join(" · ") || "—"}</p>

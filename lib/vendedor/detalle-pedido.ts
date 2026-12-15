@@ -10,11 +10,11 @@ export async function cargarDetallePedido(supabase: any, vendedorIds: string[], 
   const { data: pedido, error } = await supabase
     .from("pedidos")
     .select(
-      `id, numero_pedido, fecha, estado, total, observaciones, metodo_facturacion_pedido, lista_precio_pedido_id, bonif_pedido, bonif_mercaderia_pct, vendedor_id, cliente_id, created_at, movil_local_id,
+      `id, numero_pedido, fecha, estado, total, observaciones, metodo_facturacion_pedido, lista_precio_pedido_id, bonif_pedido, bonif_mercaderia_pct, vendedor_id, vendedor2_id, vendedores_ids, cliente_id, created_at, movil_local_id,
        lista_limpieza_pedido_id, metodo_limpieza_pedido, lista_perf0_pedido_id, metodo_perf0_pedido, lista_perf_plus_pedido_id, metodo_perf_plus_pedido,
        condicion_pago_tipo_pedido, plazo_dias_pedido, forma_pago_pedido, cheque_dias_desde_pedido, cheque_dias_hasta_pedido,
        clientes:cliente_id(id, nombre, localidad, metodo_facturacion, lista_precio_id, lista:lista_precio_id(nombre)),
-       pedidos_detalle(id, articulo_id, cantidad, precio_base, precio_final, subtotal, es_bonificado, estado_item,
+       pedidos_detalle(id, articulo_id, cantidad, vendedores, precio_base, precio_final, subtotal, es_bonificado, estado_item,
          precio_lista, descuento_propio_pct, bonif_general_pct, bonif_viajante_pct, metodo_facturacion_item,
          articulos:articulo_id(id, sku, descripcion, unidades_por_bulto, imagen_url, marca_id, proveedor_id, marca:marca_id(descripcion)))`
     )
@@ -23,11 +23,16 @@ export async function cargarDetallePedido(supabase: any, vendedorIds: string[], 
     .maybeSingle()
 
   if (error) throw error
-  if (!pedido || !vendedorIds.includes((pedido as any).vendedor_id)) return null
+  if (!pedido || !((pedido as any).vendedores_ids || []).some((v: string) => vendedorIds.includes(v))) return null
   // Descartado / artículos sacados que el depósito todavía tiene que devolver al estante
   if (esDescartadoPorVendedor(pedido as any)) return null
   ;(pedido as any).pedidos_detalle = ((pedido as any).pedidos_detalle || []).filter((d: any) => !esParaDevolver(d))
   const clienteId = (pedido as any).cliente_id as string
+  // Pedido de dos vendedores: con qué nombre mostrar lo que cargó cada uno (pedidos_detalle.vendedores)
+  const { data: deQuien } = (pedido as any).vendedor2_id
+    ? await supabase.from("vendedores").select("id, nombre").in("id", (pedido as any).vendedores_ids)
+    : { data: [] }
+  ;(pedido as any).vendedores = deQuien || []
 
   // Comprobantes y remitos del pedido (para abrir los PDF desde la app)
   const [{ data: comprobantes }, { data: remitos }, { data: fichaRows }, { data: condMarcaPed }, { data: condProvPed }, { data: condMarcaCli }, { data: condProvCli }] =

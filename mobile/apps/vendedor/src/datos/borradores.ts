@@ -60,6 +60,8 @@ export interface Borrador {
   /** Condiciones con las que está guardado el pedido que se edita (null = pedido nuevo / en_venta) */
   condOriginal?: CondPedido | null
   obs: string
+  /** Observación con la que estaba el pedido que se edita */
+  obsOriginal?: string | null
   actualizadoAt: string
   /** Presente = venta a un cliente que todavía no existe (ver Prospecto) */
   prospecto?: Prospecto | null

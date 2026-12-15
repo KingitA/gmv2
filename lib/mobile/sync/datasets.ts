@@ -115,7 +115,7 @@ const preciosClientes: DatasetDef = {
     const vendIds = await vendedorIdsDe(ctx)
     const build = () => {
       let q = ctx.supabase.from("clientes").select(`${CLIENTE_LISTAS_COLS},activo`).eq("activo", true)
-      if (vendIds) q = q.in("vendedor_id", vendIds.length ? vendIds : ["00000000-0000-0000-0000-000000000000"])
+      if (vendIds) q = q.overlaps("vendedores_ids", vendIds.length ? vendIds : ["00000000-0000-0000-0000-000000000000"])
       return q
     }
     const clientes = ids

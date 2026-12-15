@@ -4,6 +4,7 @@ import { useNoEnviados, useOverlay, type ItemOutbox } from "@gm/core"
 import { errorCuit, fechaHora, fecha, formatCuit, mismoCuit, normalizarCuit, numero, parseMonto, porcentaje } from "@gm/formato"
 import { DS, SEGS, SEG_LABEL, type BonifSeg, type OpBonificaciones, type OpClienteEditar, type OpCobroAnular } from "../../datasets"
 import { rechazosDe, useCatalogosFicha, useCliente, useCuenta, useEncolar } from "../../datos/hooks"
+import { Compartido } from "../pedido-nuevo/LoDelOtro"
 import { AvisosBcra, CuitInput, HojaConfirmar, Pantalla, Rechazos, SinEnviar, formatCurrency, useAvisoEntrante, useToast } from "../../ui"
 import { HojaNuevaLocalidad, type LocalidadCreada } from "./ClienteNuevo"
 import { CAMPOS_FICHA_LISTAS, clienteListasDe, fichaListasDe, useFichaListas, useSegmentosCliente, type FichaListas } from "../../datos/segmentos"
@@ -348,6 +349,7 @@ export function ClienteFicha() {
         <p className="flex items-center gap-2 text-sm text-gray-500">
           <span className="truncate">{[cliente.localidad, cliente.cuit ? formatCuit(cliente.cuit) : null].filter(Boolean).join(" · ")}</span>
           {cliente.sinEnviar && <SinEnviar />}
+          <Compartido con={cliente.compartido_con} />
         </p>
 
         {/* Saldo: PROYECTADO primero (lo que va a deber cuando el ERP confirme lo ya cobrado);

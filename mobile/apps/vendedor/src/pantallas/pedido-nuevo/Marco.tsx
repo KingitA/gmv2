@@ -9,11 +9,12 @@ import { buscarPorCodigo, eansDe, matchExacto } from "../../datos/busqueda"
 import { useCatalogosFicha, useEncolar, usePedidos, useViajes } from "../../datos/hooks"
 import { formatCurrency, useFotoZoom, useToast, ZoomFoto } from "../../ui"
 import { ProveedorPedido, usePedidoEnCurso, useVer } from "./contexto"
-import { haySegsPedido, segsDesdeServidor } from "../../datos/segmentos"
-import { bonifVacia, condDesdePayload, condParaServidor } from "../../datos/cond-servidor"
+import { haySegsPedido } from "../../datos/segmentos"
+import { bonifVacia, condDeFila, condDesdePayload, condParaServidor } from "../../datos/cond-servidor"
 import { firmaDe, VIVO_VACIO } from "../../datos/en-vivo"
 import { CuadroSegmentos } from "../segmentos-ui"
 import { HojaListaPedido } from "./ListaMetodoPedido"
+import { CargoElOtro } from "./LoDelOtro"
 import { PanelProspecto } from "./VentaNueva"
 import { TIPOS_DESC, useCondicionesFicha } from "../../datos/condiciones"
 import { CondicionesProvMarca } from "./CondicionesProvMarca"
@@ -135,6 +136,7 @@ function useRetomarPedido() {
     if (p.borrador && (p.borrador.items.length > 0 || p.borrador.pedidoId === fila.id || p.borrador.vivo?.pedidoId === fila.id)) return
     // Si hay cambios de este pedido sin enviar, se parte de ellos (son el estado más nuevo)
     const pend = candidato.cambios && candidato.cambios.estado !== "rechazado" ? candidato.cambios.payload : null
+    if (fila.pedido.compartido?.se_suma && !pend && !fila.pedido.pedidos_detalle.some((d) => !d.es_bonificado)) return
     if (fila.pedido.estado === "en_venta" && !pend) {
       p.cargarBorrador(borradorEnVenta(p.clienteId, p.cliente.nombre, fila))
       return
@@ -171,22 +173,17 @@ export function borradorEnVenta(clienteId: string, clienteNombre: string, fila: 
     items.push({ articuloId: d.articulo_id, cantidad: Number(d.cantidad), detalleId: d.id,
       art: { descripcion: d.articulos?.descripcion || "Artículo", sku: d.articulos?.sku ?? null, unidades_por_bulto: d.articulos?.unidades_por_bulto ?? null, imagen_url: d.articulos?.imagen_url ?? null } })
   }
-  const segs = segsDesdeServidor(ped as unknown as Record<string, unknown>)
   const b = nuevoBorrador(clienteId, clienteNombre, {
     ...(ped.movil_local_id ? { localId: ped.movil_local_id } : {}),
     numeroPedido: ped.numero_pedido, items, obs: ped.observaciones || "",
-    cond: {
-      metodo: ped.metodo_facturacion_pedido || "", lista: ped.lista_precio_pedido_id || "",
-      bonif: ped.bonif_pedido && typeof ped.bonif_pedido === "object" ? ped.bonif_pedido : null,
-      ...(haySegsPedido(segs) ? { segs } : {}),
-    },
+    cond: condDeFila(ped),
   })
   const firma = firmaDe(b)
-  return { ...b, vivo: { ...VIVO_VACIO, pedidoId: fila.id, numero: ped.numero_pedido, servidor: Object.fromEntries(items.map((i) => [i.articuloId, i.cantidad])), cond: condParaServidor(b.cond), obs: b.obs.trim(), firma, firmaCerrada: firma } }
+  return { ...b, vivo: { ...VIVO_VACIO, pedidoId: fila.id, numero: ped.numero_pedido, ...(ped.compartido ? { compartido: true } : {}), servidor: Object.fromEntries(items.map((i) => [i.articuloId, i.cantidad])), cond: condParaServidor(b.cond), obs: b.obs.trim(), firma, firmaCerrada: firma } }
 }
 
 export function borradorDePedido(clienteId: string, clienteNombre: string, pedidoId: string, numero: string | null, estado: string, datos: Pick<Borrador, "items" | "cond" | "obs">): Borrador {
-  return nuevoBorrador(clienteId, clienteNombre, { pedidoId, numeroPedido: numero, estadoPedido: estado, condOriginal: estado === "en_venta" ? null : datos.cond, ...datos })
+  return nuevoBorrador(clienteId, clienteNombre, { pedidoId, numeroPedido: numero, estadoPedido: estado, condOriginal: estado === "en_venta" ? null : datos.cond, obsOriginal: datos.obs, ...datos })
 }
 
 // ─── Ficha del artículo (?ver=articulo:<id>) ─────────────────────────────────
@@ -293,6 +290,7 @@ function HojaArticulo({ a, onCerrar, onZoom, onAgregado }: { a: Articulo; onCerr
           </p>
         )}
         {precio && unidades > 0 && <p className="text-center text-gray-500">Subtotal: <span className="font-bold text-gray-900">{formatCurrency(precio.precio * aCargar)}</span></p>}
+        {p.compartido && <div className="text-center"><CargoElOtro otros={p.compartido.otros} articuloId={a.id} /></div>}
         {p.enCarrito(a.id) ? <p className="text-center text-sm font-medium text-emerald-700">Ya tenés {p.enCarrito(a.id)} u en el pedido: lo que agregues se suma.</p> : null}
 
         <button onClick={agregar} disabled={!precio || precio.precio <= 0 || unidades <= 0} className="w-full rounded-xl bg-emerald-600 py-4 text-lg font-bold text-white disabled:bg-gray-300">

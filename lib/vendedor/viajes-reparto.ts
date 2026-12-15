@@ -40,7 +40,7 @@ export async function zonasDelVendedor(supabase: SupabaseClient, vendedorIds: st
     .from("clientes")
     .select("id, localidad_id")
     .eq("activo", true)
-    .in("vendedor_id", vendedorIds)
+    .overlaps("vendedores_ids", vendedorIds)
   if (error) throw error
   const locIds = [...new Set((clientes || []).map((c: any) => c.localidad_id).filter(Boolean))] as string[]
   for (const ids of chunk(locIds, 200)) {
@@ -63,13 +63,13 @@ export async function clientesDelVendedorEnZonas(supabase: SupabaseClient, vende
   const { data: locs } = await supabase.from("localidades").select("id").in("zona_id", zonaIds)
   const locIds = (locs || []).map((l: any) => l.id)
   for (const ids of chunk(locIds, 200)) {
-    const { data } = await supabase.from("clientes").select(cols).eq("activo", true).in("vendedor_id", vendedorIds).in("localidad_id", ids)
+    const { data } = await supabase.from("clientes").select(cols).eq("activo", true).overlaps("vendedores_ids", vendedorIds).in("localidad_id", ids)
     for (const c of data || []) map.set(c.id, c as any)
   }
   const { data: cz } = await supabase.from("clientes_zonas").select("cliente_id").in("zona_id", zonaIds)
   const faltan = [...new Set((cz || []).map((x: any) => x.cliente_id))].filter((id) => !map.has(id))
   for (const ids of chunk(faltan, 200)) {
-    const { data } = await supabase.from("clientes").select(cols).eq("activo", true).in("vendedor_id", vendedorIds).in("id", ids)
+    const { data } = await supabase.from("clientes").select(cols).eq("activo", true).overlaps("vendedores_ids", vendedorIds).in("id", ids)
     for (const c of data || []) map.set(c.id, c as any)
   }
   return map
@@ -152,7 +152,7 @@ export async function listarViajesVendedor(
       .from("pedidos")
       .select("viaje_id, total")
       .in("viaje_id", parte)
-      .in("vendedor_id", vendedorIds)
+      .overlaps("vendedores_ids", vendedorIds)
       .is("eliminado_at", null)
       .neq("estado", "eliminado")
     for (const p of peds || []) {
@@ -220,7 +220,7 @@ export async function detalleViajeVendedor(
     .from("pedidos")
     .select("id, numero_pedido, estado, total, cliente_id, clientes(id, nombre, localidad, telefono, direccion)")
     .eq("viaje_id", id)
-    .in("vendedor_id", vendedorIds)
+    .overlaps("vendedores_ids", vendedorIds)
     .is("eliminado_at", null)
     .neq("estado", "eliminado")
     .order("numero_pedido")
@@ -301,8 +301,8 @@ export async function asignarPedidoAlViaje(
   const [viaje] = await listarViajesVendedor(supabase, admin, vendedorIds, { ids: [viajeId] })
   if (!viaje) return { ok: false, motivo: "el viaje ya no está en tu calendario" }
   if (viaje.estado !== "programado") return { ok: false, motivo: "el viaje ya salió: el pedido quedó sin viaje y lo asigna la oficina" }
-  const { data: ped } = await supabase.from("pedidos").select("id, estado, viaje_id, vendedor_id").eq("id", pedidoId).maybeSingle()
-  if (!ped || !vendedorIds.includes(ped.vendedor_id)) return { ok: false, motivo: "pedido no encontrado" }
+  const { data: ped } = await supabase.from("pedidos").select("id, estado, viaje_id, vendedores_ids").eq("id", pedidoId).maybeSingle()
+  if (!ped || !(ped.vendedores_ids || []).some((v: string) => vendedorIds.includes(v))) return { ok: false, motivo: "pedido no encontrado" }
   if (ped.viaje_id === viajeId) return { ok: true }
   if (ped.viaje_id) return { ok: false, motivo: "el pedido ya está en otro viaje" }
   if (!pedidoAsignableAViaje(ped.estado)) return { ok: false, motivo: `un pedido ${ped.estado} no se puede subir a un viaje` }

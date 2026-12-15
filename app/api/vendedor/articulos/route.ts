@@ -32,7 +32,7 @@ export async function GET(request: Request) {
         .from("clientes")
         .select("id")
         .eq("id", clienteId)
-        .in("vendedor_id", session.vendedorIds)
+        .overlaps("vendedores_ids", session.vendedorIds)
         .maybeSingle()
       if (!cliente) return NextResponse.json({ error: "Cliente no asignado a vos." }, { status: 404 })
 
