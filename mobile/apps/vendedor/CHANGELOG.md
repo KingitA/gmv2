@@ -3,6 +3,10 @@
 Formato: una sección por versión publicada (la agrega `npm run build:apks` con el
 texto de `--notas`). Más nueva arriba.
 
+## v0.4.25 (versionCode 34) — 2026-12-15
+
+- Dos vendedores pueden levantar juntos el pedido de un mismo cliente: un solo pedido, cada uno ve lo del otro y cambia solo lo suyo. El pedido llega a la oficina a medida que se carga y nunca se pierde, aunque no haya señal.
+
 ## v0.4.24 (versionCode 33) — 2026-12-15
 
 - Ningún pedido se pierde: lo que no entra queda entero en el teléfono, con el motivo y para reintentar. Descartados recuperables 15 días. Aviso cuando vuelve internet.
