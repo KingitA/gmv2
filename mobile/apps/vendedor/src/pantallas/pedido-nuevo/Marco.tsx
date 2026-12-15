@@ -3,14 +3,15 @@ import { Outlet, useLocation, useNavigate, useParams, useSearchParams } from "re
 import { esQrOUrl, lecturaError, lecturaOk, useLector, useOnline, useRuntime } from "@gm/core"
 import { esPedidoEditable } from "@gm/vendedor"
 import { numero, parseMonto } from "@gm/formato"
-import { SEGS, SEG_LABEL, type Articulo, type BonifSeg, type CondPedido, type OpPedido, COND_VACIA } from "../../datasets"
+import { SEGS, SEG_LABEL, type Articulo, type BonifSeg, type CondPedido, type PedidoVendedor, COND_VACIA } from "../../datasets"
 import { aSumarConMinimo, minimoDe, nuevoBorrador, type Borrador } from "../../datos/borradores"
 import { buscarPorCodigo, eansDe, matchExacto } from "../../datos/busqueda"
 import { useCatalogosFicha, useEncolar, usePedidos, useViajes } from "../../datos/hooks"
 import { formatCurrency, useFotoZoom, useToast, ZoomFoto } from "../../ui"
 import { ProveedorPedido, usePedidoEnCurso, useVer } from "./contexto"
-import { haySegsPedido, segsDesdeServidor, segsParaServidor } from "../../datos/segmentos"
-import { normalizarCondicion } from "@gm/condicion-pago"
+import { haySegsPedido, segsDesdeServidor } from "../../datos/segmentos"
+import { bonifVacia, condDesdePayload, condParaServidor } from "../../datos/cond-servidor"
+import { firmaDe, VIVO_VACIO } from "../../datos/en-vivo"
 import { CuadroSegmentos } from "../segmentos-ui"
 import { HojaListaPedido } from "./ListaMetodoPedido"
 import { PanelProspecto } from "./VentaNueva"
@@ -131,17 +132,20 @@ function useRetomarPedido() {
     if (pedidoParam) setSp((prev) => { const n = new URLSearchParams(prev); n.delete("pedido"); return n }, { replace: true })
     const fila = candidato?.fila
     if (!fila || !esPedidoEditable(fila.pedido.estado)) return
-    if (p.borrador && (p.borrador.items.length > 0 || p.borrador.pedidoId === fila.id)) return
+    if (p.borrador && (p.borrador.items.length > 0 || p.borrador.pedidoId === fila.id || p.borrador.vivo?.pedidoId === fila.id)) return
     // Si hay cambios de este pedido sin enviar, se parte de ellos (son el estado más nuevo)
     const pend = candidato.cambios && candidato.cambios.estado !== "rechazado" ? candidato.cambios.payload : null
+    if (fila.pedido.estado === "en_venta" && !pend) {
+      p.cargarBorrador(borradorEnVenta(p.clienteId, p.cliente.nombre, fila))
+      return
+    }
     p.cargarBorrador(borradorDePedido(p.clienteId, p.cliente.nombre, fila.id, fila.pedido.numero_pedido, fila.pedido.estado, pend
       ? { items: pend.items.map((i) => ({ articuloId: i.articulo_id, cantidad: i.cantidad, detalleId: i.detalle_id ?? null, art: { descripcion: i.descripcion || "Artículo", sku: i.sku ?? null, unidades_por_bulto: i.unidades_por_bulto ?? null, imagen_url: i.imagen_url ?? null } })),
           cond: condDesdePayload(pend.cond), obs: pend.observaciones || "" }
       : {
           items: fila.pedido.pedidos_detalle.filter((d) => !d.es_bonificado).map((d) => ({
             articuloId: d.articulo_id, cantidad: Number(d.cantidad), detalleId: d.id,
-            // en_venta se re-precia SIEMPRE al confirmar (igual que la web): ahí manda el motor
-            precioFijo: fila.pedido.estado === "en_venta" ? null : { precio: Number(d.precio_final), precioNeto: Number(d.precio_base) },
+            precioFijo: { precio: Number(d.precio_final), precioNeto: Number(d.precio_base) },
             art: { descripcion: d.articulos?.descripcion || "Artículo", sku: d.articulos?.sku ?? null, unidades_por_bulto: d.articulos?.unidades_por_bulto ?? null, imagen_url: d.articulos?.imagen_url ?? null },
           })),
           cond: {
@@ -151,6 +155,34 @@ function useRetomarPedido() {
           obs: fila.pedido.observaciones || "",
         }))
   }, [cargando, pedidos, pedidoParam, p, setSp])
+}
+
+/**
+ * "En venta" que está en el servidor (levantado en la web, en otro equipo o antes de
+ * reinstalar): se sigue cargando EN VIVO sobre el MISMO pedido (15/12/2026). Se parte de lo
+ * que el servidor tiene, así que solo viaja lo que cambie de acá en más.
+ */
+export function borradorEnVenta(clienteId: string, clienteNombre: string, fila: PedidoVendedor): Borrador {
+  const ped = fila.pedido
+  const items: Borrador["items"] = []
+  for (const d of ped.pedidos_detalle) {
+    if (d.es_bonificado || items.some((i) => i.articuloId === d.articulo_id)) continue
+    // Sin precio fijo: se re-precia SIEMPRE al confirmar (igual que la web), ahí manda el motor
+    items.push({ articuloId: d.articulo_id, cantidad: Number(d.cantidad), detalleId: d.id,
+      art: { descripcion: d.articulos?.descripcion || "Artículo", sku: d.articulos?.sku ?? null, unidades_por_bulto: d.articulos?.unidades_por_bulto ?? null, imagen_url: d.articulos?.imagen_url ?? null } })
+  }
+  const segs = segsDesdeServidor(ped as unknown as Record<string, unknown>)
+  const b = nuevoBorrador(clienteId, clienteNombre, {
+    ...(ped.movil_local_id ? { localId: ped.movil_local_id } : {}),
+    numeroPedido: ped.numero_pedido, items, obs: ped.observaciones || "",
+    cond: {
+      metodo: ped.metodo_facturacion_pedido || "", lista: ped.lista_precio_pedido_id || "",
+      bonif: ped.bonif_pedido && typeof ped.bonif_pedido === "object" ? ped.bonif_pedido : null,
+      ...(haySegsPedido(segs) ? { segs } : {}),
+    },
+  })
+  const firma = firmaDe(b)
+  return { ...b, vivo: { ...VIVO_VACIO, pedidoId: fila.id, numero: ped.numero_pedido, servidor: Object.fromEntries(items.map((i) => [i.articuloId, i.cantidad])), cond: condParaServidor(b.cond), obs: b.obs.trim(), firma, firmaCerrada: firma } }
 }
 
 export function borradorDePedido(clienteId: string, clienteNombre: string, pedidoId: string, numero: string | null, estado: string, datos: Pick<Borrador, "items" | "cond" | "obs">): Borrador {
@@ -288,7 +320,6 @@ function useHabitual(articuloId: string): number | null {
 
 // ─── Panel del cliente: condiciones del pedido (?ver=cliente) ────────────────
 
-const bonifVacia = (b: CondPedido["bonif"]) => !b || (["general", "viajante", "mercaderia", "contado"] as const).every((t) => !b[t] || !Object.keys(b[t]!).length)
 export const fmtSeg = (s: BonifSeg | null | undefined) => {
   if (!s) return "—"
   const v = SEGS.map((k) => s[k] ?? 0)
@@ -636,37 +667,3 @@ function BuscarPorFoto({ onCerrar, onElegir }: { onCerrar: () => void; onElegir:
 }
 
 /** Overrides del pedido que viajan al servidor. Lo que coincide con la ficha replicada no es un override. */
-/** Condiciones de un pedido guardado sin enviar (payload del outbox) → las del pedido en curso. */
-export function condDesdePayload(c: OpPedido["cond"] | null | undefined): CondPedido {
-  const merc: NonNullable<CondPedido["mercaderia"]> = {}
-  for (const e of c?.mercaderia_bonificada ?? []) merc[e.origen] = e.articulo_ids.map((id) => ({ id, descripcion: "", sku: null }))
-  return {
-    metodo: c?.metodo_facturacion_pedido || "",
-    lista: c?.lista_precio_pedido_id || "",
-    bonif: c?.bonif_pedido ?? null,
-    ...(Array.isArray(c?.condiciones_proveedor) ? { condProv: c!.condiciones_proveedor } : {}),
-    ...(Array.isArray(c?.condiciones_marca) ? { condMarca: c!.condiciones_marca } : {}),
-    ...(Object.keys(merc).length ? { mercaderia: merc } : {}),
-    ...(segsDesdeServidor(c) ? { segs: segsDesdeServidor(c) } : {}),
-    ...(c?.condicion_pago_pedido ? { condPago: c.condicion_pago_pedido } : {}),
-  }
-}
-
-export function condParaServidor(cond: CondPedido) {
-  const b = cond.bonif
-  const merc = Object.entries(cond.mercaderia ?? {}).filter(([, arts]) => arts.length).map(([origen, arts]) => ({ origen, articulo_ids: arts.map((a) => a.id) }))
-  return {
-    metodo_facturacion_pedido: cond.metodo || null,
-    lista_precio_pedido_id: cond.lista || null,
-    // contado_todo (V1) viaja aunque no haya otros descuentos del pedido
-    bonif_pedido: bonifVacia(b) ? (typeof b?.contado_todo === "boolean" ? { contado_todo: b.contado_todo } : null) : b,
-    // v0.4.0 (solo pedidos nuevos; el servidor los ignora al editar)
-    ...(Array.isArray(cond.condProv) ? { condiciones_proveedor: cond.condProv } : {}),
-    ...(Array.isArray(cond.condMarca) ? { condiciones_marca: cond.condMarca } : {}),
-    ...(merc.length ? { mercaderia_bonificada: merc } : {}),
-    // Lista/método por segmento solo este pedido (03/11/2026): viajan si se tocaron
-    ...segsParaServidor(cond.segs),
-    // Condición de pago solo este pedido (fase 4): solo si se cambió
-    ...(cond.condPago ? { condicion_pago_pedido: normalizarCondicion(cond.condPago) } : {}),
-  }
-}

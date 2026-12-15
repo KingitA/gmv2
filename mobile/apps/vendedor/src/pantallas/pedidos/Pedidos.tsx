@@ -5,7 +5,8 @@ import { ListaVirtual } from "@gm/core/ui"
 import { DS } from "../../datasets"
 import { useBorradores, type Borrador } from "../../datos/borradores"
 import { usePedidos, useRefrescarAlEntrar } from "../../datos/hooks"
-import type { PedidoVista } from "../../datos/overlay"
+import { sinLosQueSeEstanCargando, type PedidoVista } from "../../datos/overlay"
+import { TextoSubida } from "../pedido-nuevo/EstadoSubida"
 import { BadgeEstado, fechaAR, formatCurrency, Pantalla, SinEnviar } from "../../ui"
 
 // Mis pedidos (= app/vendedor/pedidos/page.tsx). El filtro ?estado= que la web resolvía en
@@ -38,7 +39,8 @@ export function Pedidos() {
 
   const filas = useMemo<Fila[]>(() => {
     const medio = borradores.filter((b) => b.items.length > 0).map((b): Fila => ({ tipo: "borrador", clave: `borrador:${b.clienteId}`, b }))
-    const lista = (estado ? pedidos.filter((p) => p.estado === estado) : pedidos).map((p): Fila => ({ tipo: "pedido", clave: p.id, p }))
+    const visibles = sinLosQueSeEstanCargando(pedidos, borradores.filter((b) => b.items.length > 0))
+    const lista = (estado ? visibles.filter((p) => p.estado === estado) : visibles).map((p): Fila => ({ tipo: "pedido", clave: p.id, p }))
     return [...medio, ...lista]
   }, [borradores, pedidos, estado])
 
@@ -92,7 +94,7 @@ export function Pedidos() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-bold text-amber-900">Pedido a medio cargar · {f.b.clienteNombre}</p>
                     <p className="truncate text-sm text-amber-800">
-                      {f.b.items.length} {f.b.items.length === 1 ? "ítem" : "ítems"} — tocá para seguir
+                      {f.b.items.length} {f.b.items.length === 1 ? "ítem" : "ítems"} · <TextoSubida b={f.b} />
                     </p>
                   </div>
                 </button>

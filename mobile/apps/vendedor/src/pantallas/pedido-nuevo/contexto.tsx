@@ -2,9 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useLocation, useNavigate, useSearchParams } from "react-router"
 import { ordenarArticulos, type OrdenArticulos } from "@gm/vendedor"
 import type { Segmento } from "@gm/pricing"
-import { COND_VACIA, type Articulo, type Cliente, type CondPedido } from "../../datasets"
+import { useRuntime, useSesion } from "@gm/core"
+import { COND_VACIA, type Articulo, type Cliente, type CondPedido, type OpPedido } from "../../datasets"
 import { aSumarConMinimo, conArticulo, conCantidad, minimoDe, nuevoBorrador, sinArticulo, useBorrador, type Borrador, type ItemBorrador, type Prospecto } from "../../datos/borradores"
 import type { IndiceCatalogo } from "../../datos/busqueda"
+import { pedidoEnVivo } from "../../datos/en-vivo-servicio"
 import { useCatalogo, useCliente, useVentas } from "../../datos/hooks"
 import { faltaListaMetodo, type FaltaListaMetodo } from "@gm/pricing"
 import { overridesDe, useInsumosBase, useMotoresLista, useMotorCliente, type MotorLocal } from "../../datos/precios"
@@ -69,7 +71,10 @@ export interface PedidoEnCurso {
   setObs(o: string): void
   /** Viaje del calendario para el que se levanta (null = pedido suelto, lo asigna la oficina) */
   setViaje(v: { id: string; nombre: string; fecha: string } | null): void
+  /** Descarta lo cargado; si ya había subido "en venta", también lo borra de la oficina */
   descartar(): Promise<void>
+  /** Encola la confirmación (detrás de lo que ya subió) y suelta el borrador */
+  confirmar(op: { tipo: string; payload: OpPedido; etiqueta: string }): Promise<void>
   /** Reemplaza el borrador entero (retomar un pedido del servidor / uno pendiente de enviar) */
   cargarBorrador(b: Borrador): void
 }
@@ -114,7 +119,12 @@ export function ProveedorPedido({ clienteId, children }: { clienteId: string; ch
   // Antes de que el catálogo lea lo abierto (inicializador, no efecto)
   useState(() => { try { limpiarArbolesCatalogo() } catch { /* sin storage */ } return true })
   const { cliente: clienteCartera, cargando: cargandoCliente } = useCliente(clienteId)
-  const { borrador, cambiar, descartar } = useBorrador(clienteId, clienteCartera?.nombre || "Cliente nuevo")
+  const { borrador, cambiar } = useBorrador(clienteId, clienteCartera?.nombre || "Cliente nuevo")
+  const rt = useRuntime()
+  const uid = useSesion().sesion?.user.id ?? ""
+  // Descartar y confirmar pasan por el servicio del pedido en vivo: se ordenan con lo que ya subió
+  const descartar = useCallback(() => (uid ? pedidoEnVivo(rt).descartar(uid, clienteId) : Promise.resolve()), [rt, uid, clienteId])
+  const confirmar = useCallback((op: { tipo: string; payload: OpPedido; etiqueta: string }) => pedidoEnVivo(rt).confirmar(uid, clienteId, op), [rt, uid, clienteId])
   // Venta a cliente nuevo: el cliente todavía no existe (ni en la cartera ni encolado)
   const prospecto = !clienteCartera ? borrador?.prospecto ?? null : null
   const cliente = useMemo(() => clienteCartera ?? (prospecto ? clienteProspecto(clienteId) : null), [clienteCartera, prospecto, clienteId])
@@ -205,10 +215,10 @@ export function ProveedorPedido({ clienteId, children }: { clienteId: string; ch
       setCond: (c) => cambiar((b) => ({ ...b, cond: c }), base),
       setObs: (o) => cambiar((b) => ({ ...b, obs: o }), base),
       setViaje: (v) => cambiar((b) => ({ ...b, viaje: v }), base),
-      descartar,
+      descartar, confirmar,
       cargarBorrador: (b) => cambiar(() => b, () => b),
     }),
-    [clienteId, cliente, cargandoCliente, borrador, cond, motor, indice, catalogoVacio, ventas, orden, setOrden, ordenar, prospecto, setProspecto, motoresComparar, segmentos, falta, lineas, total, totalItems, contado, totalFinal, descuentos, cantidades, cambiar, base, descartar],
+    [clienteId, cliente, cargandoCliente, borrador, cond, motor, indice, catalogoVacio, ventas, orden, setOrden, ordenar, prospecto, setProspecto, motoresComparar, segmentos, falta, lineas, total, totalItems, contado, totalFinal, descuentos, cantidades, cambiar, base, descartar, confirmar],
   )
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>
 }

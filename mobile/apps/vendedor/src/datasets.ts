@@ -235,7 +235,7 @@ export interface DetallePedido {
   articulos: { id: string; sku: string | null; descripcion: string; unidades_por_bulto: number | null; imagen_url: string | null; marca?: { descripcion: string } | null } | null
 }
 
-export interface BonifPedido { general?: BonifSeg | null; viajante?: BonifSeg | null; mercaderia?: BonifSeg | null }
+export interface BonifPedido { general?: BonifSeg | null; viajante?: BonifSeg | null; mercaderia?: BonifSeg | null; contado?: BonifSeg | null; contado_todo?: boolean | null }
 
 /** = GET /api/vendedor/pedidos/[id]. id = pedido.id */
 export interface PedidoVendedor {
@@ -256,6 +256,11 @@ export interface PedidoVendedor {
     forma_pago_pedido?: FormaPago | null
     cheque_dias_desde_pedido?: number | null
     cheque_dias_hasta_pedido?: number | null
+    /** Id del pedido en el equipo que lo tomó (15/12/2026: reconoce el "en venta" que subió este equipo) */
+    movil_local_id?: string | null
+    lista_limpieza_pedido_id?: string | null; metodo_limpieza_pedido?: string | null
+    lista_perf0_pedido_id?: string | null; metodo_perf0_pedido?: string | null
+    lista_perf_plus_pedido_id?: string | null; metodo_perf_plus_pedido?: string | null
     cliente_id: string
     created_at: string
     clientes: { id: string; nombre: string; localidad: string | null; metodo_facturacion: string | null; lista_precio_id: string | null; lista?: { nombre: string } | null } | null
@@ -275,6 +280,7 @@ export interface PedidoVendedor {
 // ─── Operaciones del outbox (servidor: lib/mobile/outbox/vendedor.ts) ────────
 
 import type { CondicionMarca, CondicionProveedor } from "@gm/pricing"
+import type { FotoVivo } from "./datos/en-vivo"
 
 export interface CondPedido {
   /** "" = método del cliente */
@@ -308,6 +314,8 @@ export interface ItemOpPedido {
   detalle_id?: string | null
   /** El precio mostrado es el YA guardado del renglón (no se re-verifica contra el motor) */
   precio_fijo?: boolean
+  /** Pedido en vivo: cantidad que el servidor confirmó tener (datos/en-vivo.ts) */
+  previa?: number | null
   /** Solo para mostrar el pedido mientras no llegó al servidor (el servidor los ignora) */
   precio_neto?: number
   descripcion?: string
@@ -323,8 +331,8 @@ export interface OpPedido {
   items: ItemOpPedido[]
   cond: {
     metodo_facturacion_pedido?: string | null; lista_precio_pedido_id?: string | null; bonif_pedido?: CondPedido["bonif"]
-    condiciones_proveedor?: CondicionProveedor[]; condiciones_marca?: CondicionMarca[]
-    mercaderia_bonificada?: Array<{ origen: string; articulo_ids: string[] }>
+    condiciones_proveedor?: CondicionProveedor[] | null; condiciones_marca?: CondicionMarca[] | null
+    mercaderia_bonificada?: Array<{ origen: string; articulo_ids: string[] }> | null
     lista_limpieza_pedido_id?: string | null; metodo_limpieza_pedido?: string | null
     lista_perf0_pedido_id?: string | null; metodo_perf0_pedido?: string | null
     lista_perf_plus_pedido_id?: string | null; metodo_perf_plus_pedido?: string | null
@@ -336,6 +344,15 @@ export interface OpPedido {
   confirmar?: boolean
   /** Viaje del calendario desde el que se levantó (solo pedidos nuevos): el servidor lo sube ahí */
   viaje_id?: string | null
+  /**
+   * Cierre de un pedido que se fue subiendo en vivo (15/12/2026, datos/en-vivo.ts): el servidor
+   * fusiona en vez de pisar. `equipo` es solo del equipo (el servidor lo ignora).
+   */
+  en_vivo?: boolean
+  pedido_vivo_id?: string | null
+  quitados?: string[]
+  sin_cambios?: { cond?: boolean; obs?: boolean }
+  equipo?: FotoVivo
   /** Para mostrarlo en "Mis pedidos" antes de que sincronice */
   vista: { cliente_nombre: string; total: number; numero_pedido?: string | null; estado?: string | null }
 }

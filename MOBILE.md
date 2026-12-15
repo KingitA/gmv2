@@ -211,7 +211,18 @@ rechaza, y una caída de producción de horas tampoco. El FIFO es
 **por usuario**. `enviar({forzar:true})` ignora el backoff: lo usa el sincronizador
 cuando sabe que el servidor responde (volvió la red / primer plano / el sondeo
 contestó), así lo acumulado sin señal sale en segundos y no en "hasta 5 min". Un item que
-ya llegó a 30 fallos de servidor respeta el backoff aunque se fuerce (O10).
+ya llegó a 30 fallos de servidor respeta el backoff aunque se fuerce (O10). **O11**
+(15/12/2026): `reemplazar()` / `retirarSinSalir()` cambian o sacan una operación SOLO si nunca
+se intentó enviar (`salio`); conserva el lugar en la fila y toma clave nueva. Es lo que agrupa
+los guardados del pedido en vivo.
+
+> **Pedido en vivo (vendedor 0.4.23, 15/12/2026).** Al primer artículo la app encola
+> `pedido.en_vivo` y el pedido nace "en_venta" en el ERP; cada cambio viaja por renglón (cantidad
+> absoluta) y a lo sumo hay un guardado que ya salió y uno sin salir. Confirmar es el
+> `pedido.crear` de siempre, con `en_vivo: true` + `quitados`/`previa`/`sin_cambios`: el servidor
+> fusiona y no toca lo que cargó la oficina. Descartar o vaciar = `pedido.descartar_vivo` (solo
+> borra "en_venta"). Reglas en `apps/vendedor/src/datos/en-vivo.ts` y `lib/pedidos/carrito-vivo.ts`;
+> pruebas de punta a punta en `packages/core/test/pedido-en-vivo.test.ts`.
 
 > **Por qué existe O10.** Del 18/09 al 20/10/2026 una recepción "faltante" del NuStar falló
 > 1.156 veces (la base rechazaba el valor, ver §17 "v0.3.0") y se reenviaba **cada 15 s**

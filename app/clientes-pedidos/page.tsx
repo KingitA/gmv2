@@ -218,8 +218,9 @@ export default function ClientesPedidosPage() {
   const router = useRouter()
   const hoy = todayArgentina()
   // Por defecto: en revisión, pendientes e impresos de los últimos 30 días
-  // (decisión del dueño, 07/10/2026; "en revisión" sumado por P2-15: si no, la oficina no los ve)
-  const DEF = { estados: "en_revision,pendiente,impreso", desde: sumarDias(hoy, -30) }
+  // (decisión del dueño, 07/10/2026; "en revisión" sumado por P2-15: si no, la oficina no los ve;
+  // "en venta" sumado 15/12/2026: Juan quiere ver el pedido mientras el vendedor lo levanta)
+  const DEF = { estados: "en_venta,en_revision,pendiente,impreso", desde: sumarDias(hoy, -30) }
   const [busqueda, setBusquedaLocal] = useState(() => url.get("q"))
   const estadosParam = url.get("estados", DEF.estados)
   const desdeParam = url.get("desde", DEF.desde)

@@ -40,6 +40,9 @@ const RETENCION_ENVIADOS_MS = 7 * 24 * 3600_000
 export const TOPE_FALLOS_SERVIDOR = 30
 export const TOPE_FALLOS_MS = 24 * 3600_000
 
+/** Pendiente que nunca se intentó enviar (O11): nadie fuera del equipo la conoce. */
+export const sinSalir = (i: Pick<ItemOutbox, "estado" | "salio" | "intentos">) => i.estado === "pendiente" && !i.salio && i.intentos === 0
+
 export function backoffMs(intentos: number, azar = Math.random()): number {
   const base = Math.min(5 * 60_000, 2_000 * 2 ** Math.max(0, intentos - 1))
   return Math.round(base * (0.75 + azar * 0.5))
@@ -71,6 +74,11 @@ export function backoffMs(intentos: number, azar = Math.random()): number {
  *      desde el primero, el item pasa a "rechazado" (deja de frenar la fila; el
  *      usuario lo ve y lo descarta). Ya con el tope de fallos, `forzar` respeta el
  *      backoff: no se le pega al servidor cada 15 s con algo que no va a entrar.
+ * O11. reemplazar() cambia el contenido de un item que NUNCA salió (salio = false) sin
+ *      perder su lugar en la fila: agrupa guardados seguidos del mismo objeto (pedido en
+ *      vivo). Con un solo intento de envío ya no se puede: el servidor pudo haberlo
+ *      recibido. El envío relee el item dentro de la transacción que lo marca
+ *      "enviando": nunca viaja un contenido reemplazado ni un item retirado.
  */
 export class Outbox {
   private emisor = new Emisor()
@@ -192,6 +200,37 @@ export class Outbox {
   }
 
   /**
+   * Reemplaza el contenido de una operación que NUNCA salió por otro más nuevo (O11):
+   * conserva el lugar en la fila y toma clave y hora de captura nuevas. null = ya salió
+   * (o no existe): el que llama encola una operación nueva detrás.
+   */
+  async reemplazar<P>(key: string, args: { payload: P; etiqueta?: string }): Promise<ItemOutbox | null> {
+    const tx = this.db.transaction("outbox", "readwrite")
+    const it = await tx.store.get(key)
+    let nuevo: ItemOutbox | null = null
+    if (it && sinSalir(it)) {
+      nuevo = { ...it, key: uuidv4(), payload: args.payload, capturadoAt: new Date(this.ahora()).toISOString(), etiqueta: args.etiqueta ?? it.etiqueta }
+      await tx.store.delete(key)
+      await tx.store.add(nuevo)
+    }
+    await tx.done
+    await this.recontar()
+    if (nuevo && this.ctx.autoEnviar !== false) void this.enviar().catch(() => {})
+    return nuevo
+  }
+
+  /** Retira una operación SOLO si nunca salió (a diferencia de retirar(), que acepta reintentos). */
+  async retirarSinSalir(key: string): Promise<boolean> {
+    const tx = this.db.transaction("outbox", "readwrite")
+    const it = await tx.store.get(key)
+    const ok = !!it && sinSalir(it)
+    if (ok) await tx.store.delete(key)
+    await tx.done
+    await this.recontar()
+    return ok
+  }
+
+  /**
    * Envía todo lo pendiente en orden. Seguro de llamar muchas veces (O5).
    * `forzar`: ignora el backoff en esta pasada. Lo usa el sincronizador cuando
    * SABE que el servidor responde (volvió la red, la app volvió a primer plano, el
@@ -241,8 +280,18 @@ export class Outbox {
   }
 
   /** true = seguir con el próximo; false = cortar el bucle (transitorio) */
-  private async enviarUno(it: ItemOutbox, tokenAparcado?: string): Promise<boolean> {
-    await this.db.put("outbox", { ...it, estado: "enviando" })
+  private async enviarUno(leido: ItemOutbox, tokenAparcado?: string): Promise<boolean> {
+    // Se relee en la MISMA transacción que lo marca: entre la lectura de la fila y acá lo
+    // pudieron retirar o reemplazar (O11)
+    const tx = this.db.transaction("outbox", "readwrite")
+    const actual = await tx.store.get(leido.key)
+    if (!actual || actual.estado !== "pendiente") {
+      await tx.done
+      return true
+    }
+    const it: ItemOutbox = { ...actual, salio: true }
+    await tx.store.put({ ...it, estado: "enviando" })
+    await tx.done
     const m: MutacionOutbox = {
       idempotency_key: it.key, // O2
       tipo: it.tipo,
@@ -289,7 +338,9 @@ export class Outbox {
     } catch (e: any) {
       const definitivo = e instanceof ErrorHttp && !e.reintentable && e.status !== 401
       if (definitivo) {
-        await this.db.put("outbox", { ...it, estado: "rechazado", intentos: it.intentos + 1, error: e.message })
+        // codigo/datos del rechazo: la app puede reaccionar distinto según el motivo
+        const codigo = e.body?.codigo
+        await this.db.put("outbox", { ...it, estado: "rechazado", intentos: it.intentos + 1, error: e.message, ...(codigo ? { resultado: { codigo, datos: e.body?.datos ?? null } } : {}) })
         return true // O4
       }
       const intentos = it.intentos + 1

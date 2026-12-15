@@ -3,8 +3,9 @@
 // En la web el carrito ES un pedido "en_venta" en la base, guardado ítem a ítem: sin
 // señal eso no existe. Acá cada cambio del carrito se persiste en el acto (clave
 // `borrador:<usuario>:<cliente>`), así matar la app a mitad de un pedido no pierde
-// nada, y al confirmar viaja COMPLETO en una sola operación del outbox
-// (pedido.crear / pedido.editar). Un borrador por cliente, igual que la web retoma
+// nada. Desde la 0.4.23 (Juan, 15/12/2026) además se va SUBIENDO solo mientras se carga
+// (datos/en-vivo.ts): la oficina lo ve "en venta"; sin señal queda en la cola. La
+// confirmación sigue siendo una operación (pedido.crear / pedido.editar). Un borrador por cliente, igual que la web retoma
 // el "en_venta" abierto del cliente en vez de duplicar.
 //
 // El borrador guarda artículos y cantidades, NUNCA precios: el precio se calcula al
@@ -13,6 +14,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react"
 import { Emisor, useRuntime, useSesion, uuidv4, type Runtime } from "@gm/core"
 import { COND_VACIA, type CondPedido } from "../datasets"
+import type { EstadoVivo } from "./en-vivo"
 import type { FichaListas } from "./segmentos"
 
 export interface ItemBorrador {
@@ -59,18 +61,20 @@ export interface Borrador {
   prospecto?: Prospecto | null
   /** Viaje del calendario para el que se levanta (03/11/2026): el pedido sale con viaje_id */
   viaje?: { id: string; nombre: string; fecha: string } | null
+  /** Lo que ya subió de este pedido (datos/en-vivo.ts). Ausente = todavía nada */
+  vivo?: EstadoVivo | null
 }
 
 const PREFIJO = "borrador:"
 
-class AlmacenBorradores {
+export class AlmacenBorradores {
   private emisor = new Emisor()
   private mapa = new Map<string, Borrador>()
   private lista: Borrador[] = []
   private cargado = false
   private cola: Promise<unknown> = Promise.resolve()
 
-  constructor(private rt: Runtime) {}
+  constructor(private rt: Pick<Runtime, "db">) {}
 
   suscribir = (fn: () => void) => this.emisor.suscribir(fn)
   todos = () => this.lista
@@ -99,6 +103,10 @@ class AlmacenBorradores {
 
   de(uid: string, clienteId: string): Borrador | null {
     return this.mapa.get(this.clave(uid, clienteId)) ?? null
+  }
+
+  deUsuario(uid: string): Borrador[] {
+    return [...this.mapa].filter(([k]) => k.startsWith(`${PREFIJO}${uid}:`)).map(([, b]) => b)
   }
 
   /** Persiste y publica. La escritura es secuencial: el último estado siempre gana. */

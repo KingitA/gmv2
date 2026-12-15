@@ -3,6 +3,7 @@ import { useContadoresOutbox, useNoEnviados, useOverlay, useRuntime } from "@gm/
 import { AvisoPermisoAvisos, FranjaActualizacion } from "@gm/core/ui"
 import { DS } from "../datasets"
 import { useBorradores } from "../datos/borradores"
+import { TextoSubida } from "./pedido-nuevo/EstadoSubida"
 import { rechazosDe, useClientes, useMe, usePedidos, useRefrescarAlEntrar, useViajes, useYo } from "../datos/hooks"
 import { hoyISO } from "@gm/formato"
 import { useBilletera } from "../datos/billetera"
@@ -87,7 +88,7 @@ export function Inicio() {
             <span className="text-2xl">🛒</span>
             <span className="min-w-0 flex-1">
               <span className="block truncate font-bold text-gray-900">Pedido a medio cargar · {b.clienteNombre}</span>
-              <span className="block text-sm text-gray-600">{b.items.length} artículo(s) — tocá para seguir</span>
+              <span className="block text-sm text-gray-600">{b.items.length} artículo(s) · <TextoSubida b={b} /></span>
             </span>
           </button>
         ))}

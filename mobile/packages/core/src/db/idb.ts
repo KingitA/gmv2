@@ -54,6 +54,12 @@ export interface ItemOutbox {
   fallosServidor?: number
   /** Cuándo empezó a fallar en el servidor (ISO). Junto con fallosServidor decide el tope (O10). */
   primerFalloServidorAt?: string | null
+  /**
+   * true desde el primer intento de envío: el servidor PUDO haberla recibido aunque no haya
+   * respuesta (corte, app cerrada). Mientras falte, nadie más que el equipo la conoce y se
+   * puede reemplazar por un estado más nuevo (Outbox.reemplazar, O11).
+   */
+  salio?: boolean
 }
 
 interface GmDb extends DBSchema {

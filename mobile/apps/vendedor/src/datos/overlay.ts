@@ -39,6 +39,11 @@ export const esIdLocal = (id: string | undefined) => !!id && id.startsWith("loca
 
 export function pedidosVisibles(filas: PedidoVendedor[], ops: ItemOutbox[]): PedidoVista[] {
   const eliminados = new Set(de<{ pedido_id: string }>(vivas(ops), "pedido.eliminar").map((x) => x.p.pedido_id))
+  // Pedido en vivo (15/12/2026): el "en venta" que subió este equipo no se muestra aparte de
+  // su confirmación pendiente, ni después de descartarlo
+  const tapados = new Set<string>()
+  for (const { p } of de<{ local_id: string; pedido_id?: string | null }>(vivas(ops), "pedido.descartar_vivo")) { tapados.add(p.local_id); if (p.pedido_id) tapados.add(p.pedido_id) }
+  for (const { p } of de<OpPedido>(ops, "pedido.crear")) { tapados.add(p.local_id); if (p.pedido_vivo_id) tapados.add(p.pedido_vivo_id) }
   // La ÚLTIMA edición pendiente de cada pedido es la que vale (estado final)
   const ediciones = new Map<string, { op: ItemOutbox; p: OpPedido }>()
   for (const x of de<OpPedido>(ops, "pedido.editar")) if (x.p.pedido_id) ediciones.set(x.p.pedido_id, x)
@@ -46,6 +51,7 @@ export function pedidosVisibles(filas: PedidoVendedor[], ops: ItemOutbox[]): Ped
   const out: PedidoVista[] = []
   for (const f of filas) {
     if (eliminados.has(f.id)) continue
+    if (f.pedido.estado === "en_venta" && (tapados.has(f.id) || tapados.has(f.pedido.movil_local_id || ""))) continue
     const e = ediciones.get(f.id)
     out.push({
       id: f.id,
@@ -74,6 +80,12 @@ export function pedidosVisibles(filas: PedidoVendedor[], ops: ItemOutbox[]): Ped
   }
   // Más nuevo primero; los tomados acá (sin número todavía) arriba de todo
   return out.sort((a, b) => (a.local && !b.local ? -1 : !a.local && b.local ? 1 : 0) || (b.fila?.pedido.created_at || b.fecha).localeCompare(a.fila?.pedido.created_at || a.fecha))
+}
+
+/** Los "en venta" que este equipo está cargando ya se ven arriba como pedido a medio cargar: no se repiten. */
+export function sinLosQueSeEstanCargando(pedidos: PedidoVista[], borradores: Array<{ localId: string; vivo?: { pedidoId: string | null } | null }>): PedidoVista[] {
+  const propios = new Set(borradores.flatMap((b) => [b.localId, b.vivo?.pedidoId]).filter((x): x is string => !!x))
+  return pedidos.filter((p) => !p.fila || p.estado !== "en_venta" || !(propios.has(p.id) || propios.has(p.fila.pedido.movil_local_id || "")))
 }
 
 // ─── Clientes ────────────────────────────────────────────────────────────────

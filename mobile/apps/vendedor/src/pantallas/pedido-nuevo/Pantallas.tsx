@@ -6,12 +6,15 @@ import { localMatch } from "@gm/vendedor"
 import { fecha, redondear } from "@gm/formato"
 import { DS, type Articulo, type CatalogoRubro, type OpPedido } from "../../datasets"
 import { buscarCatalogo, filtrarLocal, vistaHabituales, vistaNovedades, vistaOfertas } from "../../datos/busqueda"
-import { useClientes, useCuenta, useEncolar, useProveedores, useTaxonomia } from "../../datos/hooks"
+import { useClientes, useCuenta, useProveedores, useTaxonomia } from "../../datos/hooks"
 import { preciosAl, usePreciosVencidos } from "../../datos/precios"
 import { formatCurrency, HojaConfirmar, Pantalla, SinDescargar, useBusqueda, useFotoZoom, useVolver, Vacio } from "../../ui"
 import { IconoCategoria, TINTE_HABITUALES, TINTE_NOVEDADES, TINTE_OFERTAS, tinteRubro, type Tinte } from "./catalogo-ui"
 import { usePedidoEnCurso, useVer, type LineaCarrito } from "./contexto"
-import { condParaServidor, fmtSeg } from "./Marco"
+import { fmtSeg } from "./Marco"
+import { condParaServidor } from "../../datos/cond-servidor"
+import { esEnVivo, pedidoPerdido } from "../../datos/en-vivo"
+import { AvisoVivo, EstadoSubida } from "./EstadoSubida"
 import { mensajeFaltaListaMetodo } from "@gm/pricing"
 import { CuadroSegmentos, textoSegmentos } from "../segmentos-ui"
 import { haySegsPedido } from "../../datos/segmentos"
@@ -171,9 +174,9 @@ export function CatalogoHome() {
   const resultados = useMemo(() => ordenar(buscarCatalogo(indice, qDiferida)), [indice, ordenar, qDiferida])
 
   const subtitulo = p.borrador?.numeroPedido
-    ? `Pedido Nº ${p.borrador.numeroPedido}${p.borrador.estadoPedido && p.borrador.estadoPedido !== "en_venta" ? " · editando" : " · se guarda en el equipo"}`
+    ? `Pedido Nº ${p.borrador.numeroPedido}${p.borrador.estadoPedido && p.borrador.estadoPedido !== "en_venta" ? " · editando" : ""}`
     : p.lineas.length
-      ? "Pedido en curso · se guarda en el equipo"
+      ? "Pedido en curso"
       : "Nuevo pedido"
 
   return (
@@ -183,6 +186,8 @@ export function CatalogoHome() {
         <button onClick={() => abrir("buscar-foto")} className="w-[52px] shrink-0 rounded-xl border border-white/30 bg-white/10 text-xl" aria-label="Buscar con la cámara: código de barras o foto del producto">📷</button>
       </div>
 
+      <AvisoVivo />
+      {!q && p.lineas.length > 0 && <div className="mb-3"><EstadoSubida /></div>}
       {q ? (
         resultados.length === 0 ? (
           <div className="rounded-2xl border border-gray-200 bg-white p-6 text-center text-gray-500">Sin resultados para “{q}”. Probá con otra palabra, SKU o EAN.</div>
@@ -463,7 +468,6 @@ export function Carrito() {
   const rt = useRuntime()
   const navigate = useNavigate()
   const volver = useVolver()
-  const encolar = useEncolar()
   const descartar = useOverlay("descartar")
   const [confirmando, setConfirmando] = useState(false)
   const vencidos = usePreciosVencidos()
@@ -474,16 +478,16 @@ export function Carrito() {
   // siguen con las condiciones con las que se tomó.
   const faltaNuevo = p.borrador?.pedidoId ? null : p.falta
   const bonif = p.cond.bonif
+  // La oficina eliminó o cerró el pedido mientras se cargaba: antes de confirmar hay que elegir
+  const perdido = pedidoPerdido(p.borrador?.vivo)
+  const yaSubio = !!p.borrador?.vivo?.pedidoId
 
   const confirmar = async () => {
     const b = p.borrador
-    if (!b || !p.cliente || !p.lineas.length || sinPrecio.length || faltaNuevo || confirmando) return
+    if (!b || !p.cliente || !p.lineas.length || sinPrecio.length || faltaNuevo || perdido || confirmando) return
     setConfirmando(true)
     try {
-      const { tipo, payload, etiqueta } = armarPedido(p, rt)
-      // Durable ANTES de soltar el borrador: si la app muere acá, el pedido ya está en el outbox
-      await encolar(tipo, payload, etiqueta)
-      await p.descartar()
+      await p.confirmar(armarPedido(p, rt))
       navigate(`/pedido/nuevo/${p.clienteId}/listo?${b.pedidoId ? "editado=1&" : ""}n=${encodeURIComponent(b.numeroPedido || "")}`, { replace: true })
     } finally {
       setConfirmando(false)
@@ -535,7 +539,7 @@ export function Carrito() {
             <button
               // Venta a cliente nuevo: antes de confirmar, SÍ O SÍ los datos del cliente
               onClick={() => (p.prospecto ? navigate(`/pedido/nuevo/${p.clienteId}/cliente`) : void confirmar())}
-              disabled={confirmando || !p.lineas.length || sinPrecio.length > 0 || !!faltaNuevo}
+              disabled={confirmando || !p.lineas.length || sinPrecio.length > 0 || !!faltaNuevo || perdido}
               className="w-full rounded-xl bg-emerald-600 py-4 text-lg font-bold text-white disabled:bg-gray-300"
             >
               {confirmando ? "Guardando..." : p.prospecto ? "Siguiente: datos del cliente →" : editandoExistente ? "Guardar cambios" : "Confirmar pedido"}
@@ -546,6 +550,8 @@ export function Carrito() {
     >
       <p className="bg-slate-800 px-4 py-1 text-xs text-slate-200">{p.cliente.nombre}{p.borrador?.numeroPedido ? ` · Pedido Nº ${p.borrador.numeroPedido}` : ""}</p>
       <div className="mx-auto w-full max-w-2xl space-y-4 p-4">
+        <AvisoVivo />
+        {p.lineas.length > 0 && <EstadoSubida />}
         {p.lineas.length === 0 && <Vacio icono="🛒">El pedido no tiene artículos.</Vacio>}
         {/* Juan 09/12/2026: el listado se ve como el pedido (foto, sku, marca), sin categorías */}
         <div className="space-y-1.5">
@@ -627,7 +633,7 @@ export function Carrito() {
         peligro
         onConfirmar={() => { void p.descartar().then(() => volver(2)) }}
       >
-        {p.borrador?.pedidoId ? "El pedido queda como estaba en el sistema." : `Se borran los ${p.totalItems} ítems cargados para ${p.cliente.nombre}. No se puede deshacer.`}
+        {p.borrador?.pedidoId ? "El pedido queda como estaba en el sistema." : `Se borran los ${p.totalItems} ítems cargados para ${p.cliente.nombre}${yaSubio && p.borrador && esEnVivo(p.borrador) ? " y el pedido que la oficina ya estaba viendo" : ""}. No se puede deshacer.`}
       </HojaConfirmar>
     </Pantalla>
   )

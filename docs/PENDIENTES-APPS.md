@@ -337,3 +337,13 @@ Lo hizo cuentas corrientes (servidor y ERP). La parte visual de las apps es la *
   - Texto, código y regla en `@gm/cobro`: `TEXTO_ANTICIPADO_SIN_COBRO`, `CODIGO_ANTICIPADO_SIN_COBRO`, `anticipadoSinCobro`, `condicionPagoEfectiva`.
 - **App Chofer: HECHO (19/11/2026, rama `chofer-condiciones`, v0.3.12)** — cartel + botón a Cobrar, cierre solo como "no entregado", habilita con un cobro local; condición y vencimientos en el cobro.
 - **Mostrador** (`/api/mostrador/entregar`, web): anticipado sin cobro → 409 `ANTICIPADO_SIN_COBRO`; con el cobro registrado se entrega aunque quede pendiente de confirmar en /caja.
+
+## Pedido en vivo (App Vendedor 0.4.23) — 15/12/2026
+
+**Juan:** "a medida que vayan levantando el pedido me aparezca; si no hay señal que quede en la cola hasta que reciba señal el celular".
+
+- **App Vendedor: HECHO** (rama `vendedor-pedido-en-vivo`, v0.4.23). Desde el primer artículo el pedido está en el ERP como "en_venta"; sin señal queda en la cola y sube solo, aunque no se haya confirmado y aunque la app se haya cerrado.
+- **Orden de publicación:** primero el servidor (main), después la APK. La 0.4.22 sigue andando igual contra el servidor nuevo; la 0.4.23 contra el servidor viejo rechazaría `pedido.en_vivo`. Sin SQL.
+- **ERP:** /clientes-pedidos muestra "en_venta" por defecto. Imprimir un "en_venta" ya no lo pasa a "impreso".
+- **Depósito y chofer:** nada que hacer; un "en_venta" no se prepara y no se asigna al viaje hasta confirmar.
+- **A futuro (sin OK de Juan todavía):** dos vendedores en el mismo pedido. Los guardados ya viajan por renglón.

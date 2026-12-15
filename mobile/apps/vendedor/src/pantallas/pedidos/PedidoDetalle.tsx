@@ -5,7 +5,9 @@ import { useNoEnviados, useOnline, useOverlay, useRuntime, useSesion } from "@gm
 import { esPedidoEditable, ESTADO_LABEL } from "@gm/vendedor"
 import { fechaHora, numero, parseMonto } from "@gm/formato"
 import { DS, SEG_LABEL, type DetallePedido, type ItemOpPedido, type OpPedido } from "../../datasets"
-import { condDesdePayload } from "../pedido-nuevo/Marco"
+import { condDesdePayload } from "../../datos/cond-servidor"
+import { comoPedidoNuevo, VIVO_VACIO } from "../../datos/en-vivo"
+import { pedidoEnVivo } from "../../datos/en-vivo-servicio"
 import { almacenBorradores, nuevoBorrador } from "../../datos/borradores"
 import { rechazosDe, useEncolar, usePedido, useRefrescarFilas } from "../../datos/hooks"
 import { preciosAl } from "../../datos/precios"
@@ -42,12 +44,11 @@ function PedidoLocal({ vista }: { vista: Vista }) {
   const descartar = useOverlay("descartar")
   const { toast, mostrar } = useToast()
   const p = local.payload
+  const op = useNoEnviados().find((o) => o.key === local.opKey)
 
   const editar = async () => {
     const uid = sesion?.user.id
     if (!uid) return
-    // 1º el borrador (durable), 2º se retira la operación: si la app muere en el medio
-    // quedan los dos y el servidor los une por local_id — nunca se pierde ni se duplica.
     const almacen = almacenBorradores(rt)
     await almacen.cargar()
     const previo = almacen.de(uid, p.cliente_id)
@@ -55,15 +56,18 @@ function PedidoLocal({ vista }: { vista: Vista }) {
       mostrar(`Ya tenés otro pedido a medio cargar para ${p.vista.cliente_nombre}. Terminalo o descartalo primero.`, "err")
       return
     }
-    await almacen.guardar(uid, nuevoBorrador(p.cliente_id, p.vista.cliente_nombre, {
+    const b = nuevoBorrador(p.cliente_id, p.vista.cliente_nombre, {
       localId: p.local_id,
       items: p.items.map((i) => ({ articuloId: i.articulo_id, cantidad: i.cantidad, art: { descripcion: i.descripcion || "Artículo", sku: i.sku ?? null, unidades_por_bulto: i.unidades_por_bulto ?? null, imagen_url: i.imagen_url ?? null } })),
       cond: condDesdePayload(p.cond),
       obs: p.observaciones || "",
-    }))
-    const retirada = await rt.outbox.retirar(local.opKey)
-    if (!retirada) {
-      await almacen.descartar(uid, p.cliente_id)
+      // Lo que ya había subido en vivo: se sigue sobre el mismo pedido
+      ...(p.equipo ? { numeroPedido: p.equipo.numero, vivo: { ...VIVO_VACIO, ...p.equipo } } : {}),
+    })
+    // La oficina lo eliminó o ya no se puede tocar: lo cargado sigue como pedido nuevo
+    const codigo = (op?.resultado as { codigo?: string } | null | undefined)?.codigo
+    const perdido = codigo === "PEDIDO_ELIMINADO" || (codigo === "PEDIDO_CERRADO" && !!p.en_vivo)
+    if (!(await pedidoEnVivo(rt).reabrir(uid, perdido ? comoPedidoNuevo(b) : b, local.opKey))) {
       mostrar("El pedido se está enviando en este momento: ya no se puede editar acá.", "err")
       return
     }
@@ -111,9 +115,9 @@ function PedidoLocal({ vista }: { vista: Vista }) {
       </div>
       <HojaConfirmar
         abierta={descartar.abierto} onCerrar={descartar.cerrar} titulo="¿Descartar este pedido?" confirmar="Descartar" peligro
-        onConfirmar={() => { void rt.outbox.retirar(local.opKey).then((r) => { if (r) volver(2); else { descartar.cerrar(); mostrar("El pedido se está enviando: ya no se puede descartar acá.", "err") } }) }}
+        onConfirmar={() => { void (op ? pedidoEnVivo(rt).descartarConfirmado(op) : Promise.resolve(false)).then((r) => { if (r) volver(2); else { descartar.cerrar(); mostrar("El pedido se está enviando: ya no se puede descartar acá.", "err") } }) }}
       >
-        Todavía no llegó a la oficina: se borra de este equipo y no se envía. No se puede deshacer.
+        {p.equipo?.pedidoId ? "La confirmación todavía no llegó a la oficina: se borra de este equipo y también el pedido en venta que la oficina ya veía." : "Todavía no llegó a la oficina: se borra de este equipo y no se envía."} No se puede deshacer.
       </HojaConfirmar>
     </Pantalla>
   )

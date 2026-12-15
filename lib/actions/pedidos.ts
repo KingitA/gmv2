@@ -1187,7 +1187,10 @@ export async function updatePedidoStatus(pedidoId: string, status: string) {
   return { success: true }
 }
 
-// P2-20: imprimir pasa a "impreso" SOLO un pedido pendiente / en venta. Antes lo
+// 15/12/2026: un pedido "en venta" (el vendedor lo está levantando, ahora también desde la
+// app) se puede imprimir pero SIGUE en venta: pasarlo a "impreso" lo mandaba a depósito a
+// medio cargar. Pasa a pendiente cuando el vendedor confirma (o a mano, con el estado).
+// P2-20: imprimir pasa a "impreso" SOLO un pedido pendiente. Antes lo
 // hacía en cualquier estado: 001945, 001956 y 001972 volvieron de "sistema viejo"
 // a "impreso" al reimprimirlos. Devuelve el estado con que quedó el pedido.
 export async function marcarPedidoImpreso(pedidoId: string): Promise<{ success: true; estado: string | null }> {
@@ -1197,7 +1200,7 @@ export async function marcarPedidoImpreso(pedidoId: string): Promise<{ success: 
     .from("pedidos")
     .update({ estado: "impreso", ...(user ? { actualizado_por: user.id } : {}) })
     .eq("id", pedidoId)
-    .in("estado", ["en_venta", "pendiente"])
+    .eq("estado", "pendiente")
     .select("estado")
   if (error) throw new Error(error.message)
   if (data?.length) return { success: true, estado: "impreso" }
@@ -2110,7 +2113,12 @@ export async function aplicarMetodoPedidoVendedor(
 // "guardar cambios" (no toca el estado).
 export async function confirmarPedidoVendedor(
   pedidoId: string,
-  opts: { observaciones?: string; metodo_facturacion_pedido?: string } = {}
+  opts: {
+    observaciones?: string
+    metodo_facturacion_pedido?: string
+    /** Primer pedido de un cliente dado de alta en la calle: el "en_venta" se cierra "en_revision" */
+    a_revision?: boolean
+  } = {}
 ) {
   const supabase = await createClient()
   await assertPedidoEditable(supabase, pedidoId)
@@ -2146,7 +2154,7 @@ export async function confirmarPedidoVendedor(
   const patch: Record<string, any> = { actualizado_por: user.id }
   if (cierraCarrito) patch.precios_al = capturaActual(pedido.cliente_id)?.vigenciaAt || new Date().toISOString()
   if (opts.observaciones !== undefined) patch.observaciones = opts.observaciones || null
-  if (pedido.estado === "en_venta") patch.estado = "pendiente"
+  if (pedido.estado === "en_venta") patch.estado = opts.a_revision ? "en_revision" : "pendiente"
   const { error: updError } = await supabase.from("pedidos").update(patch).eq("id", pedidoId)
   if (updError) throw updError
 

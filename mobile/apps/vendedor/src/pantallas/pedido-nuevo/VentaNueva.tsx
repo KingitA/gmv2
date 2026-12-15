@@ -15,7 +15,7 @@ import { Navigate, useNavigate } from "react-router"
 import { useOverlay, useRuntime, useSesion } from "@gm/core"
 import { type Articulo } from "../../datasets"
 import { almacenBorradores, conArticulo, nuevoBorrador, type Prospecto } from "../../datos/borradores"
-import { useCatalogosFicha, useEncolar, useListasPermitidas, uuidv4 } from "../../datos/hooks"
+import { useCatalogosFicha, useListasPermitidas, uuidv4 } from "../../datos/hooks"
 import { fichaListasDe, type FichaListas } from "../../datos/segmentos"
 import { formatCurrency } from "../../ui"
 import { AgregarCombo, comboKey, type Combo } from "../Precios"
@@ -152,7 +152,6 @@ export function DatosClienteNuevo() {
   const p = usePedidoEnCurso()
   const rt = useRuntime()
   const navigate = useNavigate()
-  const encolar = useEncolar()
   const { sesion } = useSesion()
   // Mientras se cierra, el alta ya encolada convierte al "cliente nuevo" en uno de la cartera:
   // no redirigir en el medio
@@ -167,8 +166,7 @@ export function DatosClienteNuevo() {
     // El alta ya quedó encolada (ClienteNuevo): detrás va el pedido, con el MISMO armado del carrito
     const { tipo, payload, etiqueta } = armarPedido(p, rt)
     payload.vista = { ...payload.vista!, cliente_nombre: nombre }
-    await encolar(tipo, payload, etiqueta.replace("Cliente nuevo", nombre))
-    await p.descartar()
+    await p.confirmar({ tipo, payload, etiqueta: etiqueta.replace("Cliente nuevo", nombre) })
     navigate(`/pedido/nuevo/${p.clienteId}/listo?revision=1`, { replace: true })
   }
 
