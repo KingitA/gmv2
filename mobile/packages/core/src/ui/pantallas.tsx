@@ -134,7 +134,8 @@ export function PantallaPendientes() {
               <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${ESTADO[it.estado].cls}`}>{ESTADO[it.estado].txt}</span>
             </div>
             {it.error && it.estado !== "enviado" && <p className="mt-1 text-sm text-red-700">{it.error}</p>}
-            {it.estado === "rechazado" && (
+            {it.estado === "rechazado" && outbox.esProtegida(it) && <p className="mt-1 text-sm text-slate-600">Sigue guardado en este equipo: abrilo para reintentar o corregirlo.</p>}
+            {it.estado === "rechazado" && !outbox.esProtegida(it) && (
               <Boton variante="secundario" className="mt-2 h-10 text-sm" onClick={() => void outbox.descartar(it.key)}>
                 Entendido, descartar
               </Boton>

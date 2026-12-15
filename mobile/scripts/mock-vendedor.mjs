@@ -33,7 +33,7 @@ const uid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 const r2 = (n) => Math.round(n * 100) / 100
 const hoy = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" })
 const masDias = (iso, n) => { const [a, m, d] = iso.split("-").map(Number); return new Date(Date.UTC(a, m - 1, d + n)).toISOString().slice(0, 10) } // formato-ok: mock
-class Rechazo extends Error {}
+class Rechazo extends Error { constructor(m, codigo) { super(m); this.codigo = codigo } }
 
 function fixtureSintetico() {
   const lista = { id: uid(101), codigo: "neco", nombre: "Neco", activo: true, recargo_limpieza_bazar: 20, recargo_perfumeria_negro: 10, recargo_perfumeria_blanco: 15 }
@@ -134,7 +134,7 @@ function filaPedido(p) {
   const seg = (s) => ({ segmento: s, general: { pct: 0, origen: "ninguno" }, viajante: { pct: p.bonif_pedido?.viajante?.[s] ?? c?.bonificaciones.viajante[s] ?? 0, origen: p.bonif_pedido?.viajante?.[s] != null ? "pedido" : "ficha" }, mercaderia: { pct: p.bonif_pedido?.mercaderia?.[s] ?? c?.bonificaciones.mercaderia[s] ?? 0, origen: p.bonif_pedido?.mercaderia?.[s] != null ? "pedido" : "ficha" } })
   return {
     id: p.id,
-    pedido: { id: p.id, numero_pedido: p.numero_pedido, fecha: p.fecha, estado: p.estado, total: p.total, observaciones: p.observaciones, metodo_facturacion_pedido: p.metodo_facturacion_pedido, lista_precio_pedido_id: p.lista_precio_pedido_id, bonif_pedido: p.bonif_pedido, bonif_mercaderia_pct: null, vendedor_id: S.f.vendedor.id, cliente_id: p.cliente_id, created_at: p.created_at,
+    pedido: { id: p.id, numero_pedido: p.numero_pedido, movil_local_id: p.local_id, fecha: p.fecha, estado: p.estado, total: p.total, observaciones: p.observaciones, metodo_facturacion_pedido: p.metodo_facturacion_pedido, lista_precio_pedido_id: p.lista_precio_pedido_id, bonif_pedido: p.bonif_pedido, bonif_mercaderia_pct: null, vendedor_id: S.f.vendedor.id, cliente_id: p.cliente_id, created_at: p.created_at,
       clientes: c ? { id: c.id, nombre: c.nombre, localidad: c.localidad, metodo_facturacion: c.metodo_facturacion, lista_precio_id: c.lista_precio_id, lista: c.lista || null } : null,
       pedidos_detalle: p.detalle.map((d) => ({ ...d, articulos: artDe(d.articulo_id) })) },
     comprobantes: [], remitos: [],
@@ -211,6 +211,8 @@ const EDITABLES = ["en_revision", "en_venta", "pendiente", "impreso", "en_prepar
 let MODO_BCRA = "apto" // apto | riesgo | caido
 let MODO_OCR = "ok" // ok | caido | sin_datos | lento | sin_cuit
 let RECHAZAR_COBROS = false
+let RECHAZAR_PEDIDOS = false // POST /__mock/rechazar-pedidos?on=1
+let DEMORA_OUTBOX = 0 // POST /__mock/demora?ms=1500: para ver "Enviando… 3 de 12"
 const parchePedido = (id) => { const p = S.pedidos.find((x) => x.id === id && x.estado !== "eliminado"); return { dataset: "vendedor_pedidos", upserts: p ? [filaPedido(p)] : [], deletes: p ? [] : [id] } }
 const parcheCliente = (id) => { const c = clienteDe(id); return [{ dataset: "vendedor_clientes", upserts: c ? [c] : [], deletes: c ? [] : [id] }, { dataset: "vendedor_cc", upserts: c ? [filaCC(id)] : [], deletes: c ? [] : [id] }] }
 const parcheViaje = (id) => { const v = S.viajes.find((x) => x.id === id); return { dataset: "vendedor_viajes", upserts: v ? [filaViaje(v)] : [], deletes: v ? [] : [id] } }
@@ -218,7 +220,9 @@ const parcheViaje = (id) => { const v = S.viajes.find((x) => x.id === id); retur
 function aplicarPedido(p, capturadoAt) {
   const c = clienteDe(p.cliente_id)
   if (!c) throw new Rechazo("El cliente ya no existe.")
+  if (RECHAZAR_PEDIDOS) throw new Rechazo(`${c.nombre} fue dado de baja: el pedido no se puede tomar.`)
   let ped = p.pedido_id ? S.pedidos.find((x) => x.id === p.pedido_id) : S.pedidos.find((x) => x.local_id === p.local_id)
+  if (p.en_vivo && ped?.estado === "eliminado") throw new Rechazo("La oficina eliminó este pedido: lo que cargaste sigue guardado en el equipo.", "PEDIDO_ELIMINADO")
   if (p.pedido_id && (!ped || ped.estado === "eliminado")) throw new Rechazo("El pedido fue eliminado: los cambios no se aplicaron.")
   if (ped && !EDITABLES.includes(ped.estado)) throw new Rechazo(`El pedido ya está ${ped.estado} y no se puede modificar.`)
   const creado = !ped
@@ -231,10 +235,12 @@ function aplicarPedido(p, capturadoAt) {
   if (creado) ped.creaciones++
   // Renglones al ESTADO FINAL (idempotente)
   const previos = ped.detalle
-  ped.detalle = p.items.map((i) => {
+  // Manda la app: lo que el carrito no tiene se va; si el vendedor no lo sacó, se le informa
+  const sacados = p.en_vivo ? previos.filter((d) => !p.items.some((i) => i.articulo_id === d.articulo_id) && !(p.quitados || []).includes(d.articulo_id)).map((d) => ({ articulo_id: d.articulo_id, cantidad: d.cantidad, descripcion: S.f.articulos.find((x) => x.id === d.articulo_id)?.descripcion ?? null })) : []
+  ped.detalle = (p.items.map((i) => {
     const previo = previos.find((d) => d.id === i.detalle_id) || previos.find((d) => d.articulo_id === i.articulo_id)
     return { id: previo?.id || randomUUID(), articulo_id: i.articulo_id, cantidad: Number(i.cantidad), precio_base: i.precio_neto ?? i.precio, precio_final: Number(i.precio), subtotal: r2(i.precio * i.cantidad), es_bonificado: false, estado_item: "PENDIENTE", descuento_propio_pct: 0, bonif_viajante_pct: 0 }
-  })
+  }))
   ped.metodo_facturacion_pedido = p.cond?.metodo_facturacion_pedido || null
   ped.lista_precio_pedido_id = p.cond?.lista_precio_pedido_id || null
   ped.bonif_pedido = p.cond?.bonif_pedido || null
@@ -250,8 +256,32 @@ function aplicarPedido(p, capturadoAt) {
     if (v && v.estado === "programado" && (!ped.viaje_id || ped.viaje_id === v.id)) { ped.viaje_id = v.id; viaje = { asignado: true } }
     else viaje = { asignado: false, motivo: !v ? "el viaje ya no está en tu calendario" : "el viaje ya salió: el pedido quedó sin viaje y lo asigna la oficina" }
   }
-  return { pedido_id: ped.id, ...(viaje ? { viaje } : {}), numero_pedido: ped.numero_pedido, total: ped.total, creado, ...(creado ? { estado: ped.estado } : {}), precios_verificados: true, replica: [parchePedido(ped.id), ...parcheCliente(p.cliente_id), ...(viaje?.asignado ? [parcheViaje(p.viaje_id)] : [])] }
+  return { pedido_id: ped.id, ...(viaje ? { viaje } : {}), numero_pedido: ped.numero_pedido, total: ped.total, creado, confirmado: p.confirmar !== false, sacados, afuera: [], renglones: ped.detalle.map((d) => ({ detalle_id: d.id, articulo_id: d.articulo_id, cantidad: d.cantidad })), ...(creado ? { estado: ped.estado } : {}), precios_verificados: true, replica: [parchePedido(ped.id), ...parcheCliente(p.cliente_id), ...(viaje?.asignado ? [parcheViaje(p.viaje_id)] : [])] }
 }
+
+// = pedido.en_vivo / pedido.descartar_vivo de lib/mobile/outbox/vendedor.ts (15/12/2026)
+function guardarEnVivo(p, capturadoAt) {
+  let ped = S.pedidos.find((x) => x.local_id === p.local_id || x.id === p.pedido_id)
+  if (ped?.estado === "eliminado") throw new Rechazo("La oficina eliminó este pedido: lo que cargaste sigue guardado en el equipo.", "PEDIDO_ELIMINADO")
+  if (ped && ped.estado !== "en_venta") throw new Rechazo(`La oficina ya pasó este pedido a "${ped.estado}": lo que cambies llega al confirmar.`, "PEDIDO_TOMADO")
+  const altas = p.cambios.filter((c) => c.cantidad > 0)
+  if (!ped) {
+    if (!altas.length) return { pedido_id: null, numero_pedido: null, renglones: [], sin_cotizar: [] }
+    ped = { id: randomUUID(), local_id: p.local_id, numero_pedido: String(++S.numero).padStart(6, "0"), cliente_id: p.cliente_id, fecha: capturadoAt.slice(0, 10), estado: "en_venta", created_at: new Date().toISOString(), detalle: [], creaciones: 1 }
+    S.pedidos.push(ped)
+  }
+  for (const c of p.cambios) {
+    const d = ped.detalle.find((x) => x.articulo_id === c.articulo_id)
+    if (!(c.cantidad > 0)) ped.detalle = ped.detalle.filter((x) => x !== d)
+    else if (d) { d.cantidad = c.cantidad; d.subtotal = r2(d.precio_final * c.cantidad) }
+    else ped.detalle.push(renglonMock(c.articulo_id, c.cantidad))
+  }
+  if (p.cond_cambio) for (const k of ["metodo_facturacion_pedido", "lista_precio_pedido_id", "bonif_pedido"]) ped[k] = p.cond?.[k] || null
+  if (p.observaciones !== undefined) ped.observaciones = p.observaciones || null
+  ped.total = r2(ped.detalle.reduce((s, d) => s + d.subtotal, 0))
+  return { pedido_id: ped.id, numero_pedido: ped.numero_pedido, sin_cotizar: [], renglones: ped.detalle.map((d) => { const a = S.f.articulos.find((x) => x.id === d.articulo_id); return { detalle_id: d.id, articulo_id: d.articulo_id, cantidad: d.cantidad, descripcion: a?.descripcion ?? null, sku: a?.sku ?? null, unidades_por_bulto: a?.unidades_por_bulto ?? null, imagen_url: a?.imagen_url ?? null } }) }
+}
+const renglonMock = (articulo_id, cantidad) => ({ id: randomUUID(), articulo_id, cantidad, precio_base: 100, precio_final: 100, subtotal: 100 * cantidad, es_bonificado: false, estado_item: "PENDIENTE", descuento_propio_pct: 0, bonif_viajante_pct: 0 })
 
 const COLS_LISTAS = ["lista_precio_id", "metodo_facturacion", "lista_limpieza_id", "metodo_limpieza", "lista_perf0_id", "metodo_perf0", "lista_perf_plus_id", "metodo_perf_plus"]
 
@@ -270,6 +300,13 @@ const HANDLERS = {
   ...HANDLERS_RETIRO,
   "pedido.crear": (u, p, m) => aplicarPedido({ ...p, pedido_id: null }, m.capturado_at),
   "pedido.editar": (u, p, m) => aplicarPedido(p, m.capturado_at),
+  "pedido.en_vivo": (u, p, m) => guardarEnVivo(p, m.capturado_at),
+  "pedido.descartar_vivo": (u, p) => {
+    if (p.explicito !== true) throw new Rechazo("El pedido no se borró: falta la confirmación del vendedor")
+    const ped = S.pedidos.find((x) => x.local_id === p.local_id || x.id === p.pedido_id)
+    if (ped && ped.estado !== "eliminado") { if (ped.estado !== "en_venta") throw new Rechazo(`La oficina ya pasó el pedido a "${ped.estado}": no se eliminó.`, "PEDIDO_TOMADO"); ped.estado = "eliminado" }
+    return { replica: [{ dataset: "vendedor_pedidos", upserts: [], deletes: ped ? [ped.id] : [] }] }
+  },
   "pedido.eliminar": (u, p) => {
     const ped = S.pedidos.find((x) => x.id === p.pedido_id)
     if (ped && ped.estado !== "eliminado") { if (!EDITABLES.includes(ped.estado)) throw new Rechazo(`El pedido ya está ${ped.estado} y no se puede eliminar.`); ped.estado = "eliminado" }
@@ -429,7 +466,16 @@ createServer(async (req, res) => {
       S.seq++
       return json(200, { vendedor: S.f.vendedor.nombre, sin_lista: pcSin?.id, bonif: pcB?.id })
     }
+    // La oficina toca el último pedido: /__mock/oficina?accion=agregar|eliminar|tomar
+    if (url.pathname === "/__mock/oficina") {
+      const ped = S.pedidos.at(-1), accion = url.searchParams.get("accion")
+      if (accion === "agregar") ped.detalle.push(renglonMock(S.f.articulos.find((a) => !ped.detalle.some((d) => d.articulo_id === a.id)).id, 7))
+      if (accion === "eliminar") ped.estado = "eliminado"
+      if (accion === "tomar") ped.estado = "pendiente"
+    }
     if (url.pathname === "/__mock/rechazar-cobros") RECHAZAR_COBROS = url.searchParams.get("on") !== "0"
+    if (url.pathname === "/__mock/rechazar-pedidos") RECHAZAR_PEDIDOS = url.searchParams.get("on") !== "0"
+    if (url.pathname === "/__mock/demora") DEMORA_OUTBOX = Number(url.searchParams.get("ms")) || 0
     if (url.pathname === "/__mock/bcra") MODO_BCRA = url.searchParams.get("modo") || "apto"
     if (url.pathname === "/__mock/ocr") MODO_OCR = url.searchParams.get("modo") || "ok"
     if (url.pathname === "/__mock/precio") {
@@ -497,6 +543,7 @@ createServer(async (req, res) => {
     return json(200, { dataset: ds, modo: "snapshot", cursor: `s:${hash}`, generado_at: new Date().toISOString(), sin_cambios: mismo, upserts: mismo ? [] : filas, deletes: [] })
   }
   if (url.pathname === "/api/mobile/outbox") {
+    if (DEMORA_OUTBOX) await new Promise((r) => setTimeout(r, DEMORA_OUTBOX))
     const m = body
     const hash = JSON.stringify([m.tipo, m.payload])
     const previa = S.claves.get(m.idempotency_key)
@@ -510,7 +557,7 @@ createServer(async (req, res) => {
     let status = 200, out
     try { out = { estado: "aplicado", resultado: h(u, m.payload, m) }; S.seq++ } catch (e) {
       if (!(e instanceof Rechazo)) { console.error(e); return json(503, { error: "Error transitorio" }) }
-      status = 422; out = { estado: "rechazado", error: e.message }
+      status = 422; out = { estado: "rechazado", error: e.message, ...(e.codigo ? { codigo: e.codigo } : {}) }
     }
     S.claves.set(m.idempotency_key, { hash, status, body: out, aplicaciones: 1, recibidas: 1, tipo: m.tipo })
     S.log.push(`${u.nombre} ${m.tipo} → ${out.estado}${out.error ? `: ${out.error}` : ""}`)

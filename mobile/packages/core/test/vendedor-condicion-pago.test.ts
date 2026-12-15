@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { pasaFiltroDeuda, resumenDeuda, textoCondicionCliente } from "../../../apps/vendedor/src/datos/condicion-pago"
-import { condDesdePayload, condParaServidor } from "../../../apps/vendedor/src/pantallas/pedido-nuevo/Marco"
+import { condDesdePayload, condParaServidor } from "../../../apps/vendedor/src/datos/cond-servidor"
 import { COND_VACIA } from "../../../apps/vendedor/src/datasets"
 
 // Condiciones de pago, fase 4 (19/11/2026): Mis clientes → deuda vencida / a vencer,

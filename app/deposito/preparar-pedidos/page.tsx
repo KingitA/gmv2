@@ -89,7 +89,7 @@ export default function PrepararPedidosPage() {
         event: "UPDATE",
         schema: "public",
         table: "pedidos",
-        filter: "estado=in.(pendiente,en_preparacion,impreso)",
+        filter: "estado=in.(pendiente,en_preparacion,impreso,en_venta)",
       }, (payload: any) => {
         const updated = payload.new
         if (!updated) return

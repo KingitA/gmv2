@@ -25,6 +25,51 @@ function crear(db: any, manejador: Manejador, reloj = { t: 1_000_000 }, usuario:
   return { ob, llamadas, reloj, usuario }
 }
 
+describe("O11: operaciones que todavía no salieron", () => {
+  it("reemplazar conserva el lugar en la fila y viaja solo el contenido nuevo", async () => {
+    const { ob, llamadas } = crear(await dbNueva(), servidor().manejador)
+    const a = await ob.encolar({ tipo: "t", payload: { v: 1 } })
+    await ob.encolar({ tipo: "t", payload: { v: "otro" } })
+    const n = await ob.reemplazar(a.key, { payload: { v: 2 } })
+    expect(n!.key).not.toBe(a.key)
+    expect(n!.seq).toBe(a.seq)
+    await ob.enviar()
+    expect(llamadas.map((l) => l.body.payload.v)).toEqual([2, "otro"])
+  })
+
+  it("con un intento de envío ya no se reemplaza ni se retira en silencio (pudo haber llegado)", async () => {
+    const { ob } = crear(await dbNueva(), () => "red")
+    const a = await ob.encolar({ tipo: "t", payload: { v: 1 } })
+    await ob.enviar()
+    expect(await ob.reemplazar(a.key, { payload: { v: 2 } })).toBeNull()
+    expect(await ob.retirarSinSalir(a.key)).toBe(false)
+    expect((await ob.noEnviados()).map((i) => (i.payload as any).v)).toEqual([1])
+  })
+
+  it("retirado o reemplazado mientras salía el anterior: no viaja el contenido viejo", async () => {
+    const s = servidor()
+    let ob!: Outbox, b!: string, c!: string
+    const { api, llamadas } = apiFalsa(async (req) => {
+      if (req.body.payload.v === "a") { await ob.retirarSinSalir(b); await ob.reemplazar(c, { payload: { v: "c2" } }) }
+      return s.manejador(req) as any
+    })
+    ob = new Outbox(await dbNueva(), api, { app: "chofer", deviceId: "d", appVersion: "t", usuarioActual: () => "u1", autoEnviar: false })
+    await ob.encolar({ tipo: "t", payload: { v: "a" } })
+    b = (await ob.encolar({ tipo: "t", payload: { v: "b" } })).key
+    c = (await ob.encolar({ tipo: "t", payload: { v: "c" } })).key
+    await ob.enviar()
+    await ob.enviar()
+    expect(llamadas.map((l) => l.body.payload.v)).toEqual(["a", "c2"])
+  })
+
+  it("el código del rechazo queda en la operación", async () => {
+    const { ob } = crear(await dbNueva(), () => ({ status: 422, body: { estado: "rechazado", error: "no", codigo: "PEDIDO_ELIMINADO" } }))
+    await ob.encolar({ tipo: "t", payload: {} })
+    await ob.enviar()
+    expect((await ob.noEnviados())[0]).toMatchObject({ estado: "rechazado", error: "no", resultado: { codigo: "PEDIDO_ELIMINADO" } })
+  })
+})
+
 describe("Outbox", () => {
   it("O1: encolar persiste antes de devolver (sobrevive a un 'reinicio')", async () => {
     const db = await dbNueva()

@@ -2,6 +2,7 @@
 // descuentos). Extraído de GET /api/vendedor/pedidos/[id] (misma lógica y respuesta)
 // para que también lo use la réplica de la app Vendedor. Ver MOBILE.md → "Vendedor".
 
+import { esDescartadoPorVendedor, esParaDevolver } from "@/lib/deposito/en-venta"
 import { SEGMENTOS_BONIF, normalizarBonifPedido, type SegmentoBonif } from "@/lib/pricing/segmento"
 
 /** null = pedido inexistente, eliminado o de otro vendedor. */
@@ -9,7 +10,8 @@ export async function cargarDetallePedido(supabase: any, vendedorIds: string[], 
   const { data: pedido, error } = await supabase
     .from("pedidos")
     .select(
-      `id, numero_pedido, fecha, estado, total, observaciones, metodo_facturacion_pedido, lista_precio_pedido_id, bonif_pedido, bonif_mercaderia_pct, vendedor_id, cliente_id, created_at,
+      `id, numero_pedido, fecha, estado, total, observaciones, metodo_facturacion_pedido, lista_precio_pedido_id, bonif_pedido, bonif_mercaderia_pct, vendedor_id, cliente_id, created_at, movil_local_id,
+       lista_limpieza_pedido_id, metodo_limpieza_pedido, lista_perf0_pedido_id, metodo_perf0_pedido, lista_perf_plus_pedido_id, metodo_perf_plus_pedido,
        condicion_pago_tipo_pedido, plazo_dias_pedido, forma_pago_pedido, cheque_dias_desde_pedido, cheque_dias_hasta_pedido,
        clientes:cliente_id(id, nombre, localidad, metodo_facturacion, lista_precio_id, lista:lista_precio_id(nombre)),
        pedidos_detalle(id, articulo_id, cantidad, precio_base, precio_final, subtotal, es_bonificado, estado_item,
@@ -22,6 +24,9 @@ export async function cargarDetallePedido(supabase: any, vendedorIds: string[], 
 
   if (error) throw error
   if (!pedido || !vendedorIds.includes((pedido as any).vendedor_id)) return null
+  // Descartado / artículos sacados que el depósito todavía tiene que devolver al estante
+  if (esDescartadoPorVendedor(pedido as any)) return null
+  ;(pedido as any).pedidos_detalle = ((pedido as any).pedidos_detalle || []).filter((d: any) => !esParaDevolver(d))
   const clienteId = (pedido as any).cliente_id as string
 
   // Comprobantes y remitos del pedido (para abrir los PDF desde la app)

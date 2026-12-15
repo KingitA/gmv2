@@ -20,9 +20,13 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
@@ -45,6 +49,11 @@ import java.util.concurrent.Executors;
  *   avisa el avance con el evento "progresoDescarga" y verifica el sha256. El archivo nunca
  *   se instala si no coincide.
  * - instalarApk({ruta}): abre el instalador de Android (el usuario toca INSTALAR).
+ *
+ * Segunda copia de lo que no puede perderse (15/12/2026, MOBILE.md → "Un pedido nunca se pierde"):
+ * - respaldoGuardar({nombre, texto}) / respaldoBorrar({nombre}) / respaldoLeer(): archivos
+ *   chicos en files/respaldo (no es la caché: Android no los borra solo). Escritura atómica:
+ *   temporal + fsync + renombrar, así un corte de batería deja el anterior o el nuevo, entero.
  *
  * Los archivos salen por el FileProvider que ya declara la app
  * (${applicationId}.fileprovider, res/xml/file_paths.xml → cache-path).
@@ -160,6 +169,84 @@ public class GmArchivosPlugin extends Plugin {
         } catch (ActivityNotFoundException e) {
             call.reject("No hay una app para compartir en este equipo");
         }
+    }
+
+    // ─── Segunda copia ────────────────────────────────────────────────────────
+
+    /** En serie: dos escrituras del mismo archivo nunca se cruzan. */
+    private final ExecutorService hiloRespaldo = Executors.newSingleThreadExecutor();
+
+    private File carpetaRespaldo() throws IOException {
+        File dir = new File(getContext().getFilesDir(), "respaldo");
+        if (!dir.exists() && !dir.mkdirs()) throw new IOException("no se pudo crear la carpeta");
+        return dir;
+    }
+
+    private static String nombreRespaldo(PluginCall call) throws IOException {
+        String n = call.getString("nombre", "");
+        if (!n.matches("[A-Za-z0-9_-]{1,160}\\.json")) throw new IOException("nombre inválido");
+        return n;
+    }
+
+    @PluginMethod
+    public void respaldoGuardar(PluginCall call) {
+        hiloRespaldo.execute(() -> {
+            File tmp = null;
+            try {
+                File destino = new File(carpetaRespaldo(), nombreRespaldo(call));
+                tmp = new File(destino.getPath() + ".tmp");
+                try (FileOutputStream out = new FileOutputStream(tmp, false)) {
+                    out.write(call.getString("texto", "").getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    out.getFD().sync();
+                }
+                // Reemplaza de forma atómica (ATOMIC_MOVE pisa el destino en el sistema de archivos de Android)
+                Files.move(tmp.toPath(), destino.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                call.resolve();
+            } catch (Exception e) {
+                if (tmp != null) tmp.delete();
+                call.reject("No se pudo guardar la copia: " + e.getMessage(), "RESPALDO");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void respaldoBorrar(PluginCall call) {
+        hiloRespaldo.execute(() -> {
+            try {
+                Files.deleteIfExists(new File(carpetaRespaldo(), nombreRespaldo(call)).toPath());
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("No se pudo borrar la copia: " + e.getMessage(), "RESPALDO");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void respaldoLeer(PluginCall call) {
+        hiloRespaldo.execute(() -> {
+            try {
+                JSArray lista = new JSArray();
+                File[] archivos = carpetaRespaldo().listFiles((d, n) -> n.endsWith(".json"));
+                if (archivos != null) {
+                    for (File f : archivos) {
+                        try {
+                            JSObject o = new JSObject();
+                            o.put("nombre", f.getName());
+                            o.put("texto", new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+                            lista.put(o);
+                        } catch (IOException ignored) {
+                            // Uno ilegible no impide recuperar los demás
+                        }
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("archivos", lista);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("No se pudo leer la copia: " + e.getMessage(), "RESPALDO");
+            }
+        });
     }
 
     // ─── Actualización de la app ───────────────────────────────────────────────

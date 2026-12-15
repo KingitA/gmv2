@@ -4,6 +4,7 @@ import { decidirAtras, indiceHistorial, useItemsOutbox, useOnline, useRuntime, t
 import { autoFormatoFechaAR, avisosBcraPendientes, fechaARAIso, fechaIsoAAR, resultadoSinCuit, type ConsultaBcraResultado } from "@gm/cheques"
 import { CampoMonto, Encabezado, Frescura, Hoja } from "@gm/core/ui"
 import { CARTEL_PRECIOS_VENCIDOS } from "@gm/vendedor"
+import { FranjaEnvio } from "./ui-guardado"
 import { errorCuit, fecha, fechaCorta as fechaCortaAR, fechaISO, moneda, numero, parseFecha, parseMonto, redondear } from "@gm/formato"
 
 // UI compartida de la app Vendedor. Mismos textos, colores y jerarquía que el módulo
@@ -43,6 +44,7 @@ export function Pantalla({ titulo, atras = true, derecha, dataset, etiquetaFresc
     // (Confirmar, Guardar, Cobrar…) termina ARRIBA del teclado (si se achicó vale 0px)
     <div className={`flex h-dvh flex-col ${fondo} text-gray-900`} style={{ paddingBottom: "var(--gm-teclado, 0px)" }}>
       <Encabezado titulo={titulo} atras={atras} derecha={derecha} />
+      <FranjaEnvio />
       <CartelPreciosVencidos visible={preciosVencidos} />
       {/* "Datos al …" solo cuando hace más de 15 min que no se actualiza (o falló / nunca bajó): pedido del dueño 14/10/2026 */}
       {dataset && <Frescura dataset={dataset} etiqueta={etiquetaFrescura} viejoTrasMin={viejoTrasMin} soloSiViejo />}
@@ -90,6 +92,11 @@ export const SinEnviar = ({ texto = "sin enviar", rechazado = false }: { texto?:
 /** Operaciones que el servidor rechazó, visibles donde importan, con el motivo y una salida clara. */
 export function Rechazos({ items, ayuda, accion }: { items: ItemOutbox[]; ayuda?: string; accion?: (it: ItemOutbox) => ReactNode }) {
   const { outbox } = useRuntime()
+  const ops = useItemsOutbox()
+  // Un alta con un pedido esperándola no se descarta: el pedido no podría entrar
+  const conPedido = (it: ItemOutbox) => it.tipo === "cliente.crear" && ops.some((o) => o.estado !== "enviado" && o.tipo === "pedido.crear" && (o.payload as { cliente_id?: string }).cliente_id === (it.payload as { id?: string }).id)
+  // Los pedidos no se tocan desde acá: tienen su tarjeta con Reintentar y Editar (ui-guardado.tsx)
+  items = items.filter((it) => !outbox.esProtegida(it))
   if (!items.length) return null
   return (
     <div className="border-b border-red-200 bg-red-50 px-4 py-3">
@@ -100,7 +107,8 @@ export function Rechazos({ items, ayuda, accion }: { items: ItemOutbox[]; ayuda?
           <p className="mt-0.5 text-sm text-red-700">{it.error}</p>
           <div className="mt-2 flex gap-2">
             {accion?.(it)}
-            <button onClick={() => void outbox.descartar(it.key)} className="min-h-11 rounded-lg border border-gray-300 bg-gray-50 px-4 text-sm font-bold text-gray-800">Entendido</button>
+            {it.tipo === "cliente.crear" && <button onClick={() => void outbox.reencolar(it.key)} className="min-h-11 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white">Reintentar</button>}
+            {!conPedido(it) && <button onClick={() => void outbox.descartar(it.key)} className="min-h-11 rounded-lg border border-gray-300 bg-gray-50 px-4 text-sm font-bold text-gray-800">Entendido</button>}
           </div>
         </div>
       ))}

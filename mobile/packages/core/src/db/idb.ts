@@ -52,8 +52,20 @@ export interface ItemOutbox {
   etiqueta: string | null
   /** Reintentos en que el SERVIDOR contestó con error (5xx). Los cortes de red no cuentan (O10). */
   fallosServidor?: number
+  /** El último intento no llegó a ningún lado (corte de red): apenas otra operación entra, se reintenta sin esperar */
+  corteDeRed?: boolean
   /** Cuándo empezó a fallar en el servidor (ISO). Junto con fallosServidor decide el tope (O10). */
   primerFalloServidorAt?: string | null
+  /**
+   * true desde el primer intento de envío: el servidor PUDO haberla recibido aunque no haya
+   * respuesta (corte, app cerrada). Mientras falte, nadie más que el equipo la conoce y se
+   * puede reemplazar por un estado más nuevo (Outbox.reemplazar, O11).
+   */
+  salio?: boolean
+  /** Clave de la operación que ésta reemplazó (reemplazar / reencolar): la vieja no se restaura nunca de la copia */
+  reemplazaA?: string
+  /** Veces que el servidor contestó bien pero lo aplicado no era lo mandado (O14) */
+  incompletos?: number
 }
 
 interface GmDb extends DBSchema {
@@ -67,7 +79,8 @@ export type Db = IDBPDatabase<GmDb>
 
 export const DB_VERSION = 1
 
-export async function abrirDb(nombre: string): Promise<Db> {
+/** `alTerminar`: el sistema cerró la base por su cuenta (disco, proceso de almacenamiento): hay que volver a abrir la app. */
+export async function abrirDb(nombre: string, opts: { alTerminar?: () => void } = {}): Promise<Db> {
   const db = await openDB<GmDb>(nombre, DB_VERSION, {
     upgrade(db, oldVersion) {
       if (oldVersion < 1) {
@@ -84,6 +97,9 @@ export async function abrirDb(nombre: string): Promise<Db> {
     blocking() {
       // Otra pestaña (dev) abrió una versión nueva: cerrar para no bloquearla.
       db.close()
+    },
+    terminated() {
+      opts.alTerminar?.()
     },
   })
   try {

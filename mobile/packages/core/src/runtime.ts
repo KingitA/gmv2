@@ -9,7 +9,7 @@ import { plataformaActualizacion } from "./platform/archivos"
 import { Actualizador } from "./actualizacion/actualizador"
 import { RegistroAlarma } from "./platform/alarma"
 import { crearConectividad, type Conectividad } from "./platform/conectividad"
-import { Outbox } from "./sync/outbox"
+import { Outbox, type ContextoOutbox } from "./sync/outbox"
 import { Reloj } from "./sync/reloj"
 import { Replica } from "./sync/replica"
 import { Sincronizador, type DefDataset } from "./sync/sincronizador"
@@ -29,6 +29,10 @@ export interface ConfigApp {
    * de turno no re-descarga nada.
    */
   replicaPorUsuario?: boolean
+  /** Reglas de la cola propias de la app (Outbox O12 y O14) */
+  cola?: Pick<ContextoOutbox, "grupoDe" | "protegida" | "verificar">
+  /** Se ejecuta antes de la primera pantalla y del primer envío (p. ej. recuperar la segunda copia). No debe tirar. */
+  alArmar?: (rt: Runtime) => Promise<void>
 }
 
 export interface Runtime {
@@ -64,11 +68,41 @@ interface ParcheReplica {
 }
 
 /**
+ * La base del equipo. Si no se puede abrir (archivo dañado), la app arranca con una base nueva
+ * AL LADO y sigue con ella: la original no se borra. Si el sistema la cierra por su cuenta, se
+ * vuelve a abrir la app (una vez por minuto como máximo: nunca queda recargando).
+ */
+export async function abrirBaseDeLaApp(app: string): Promise<Db> {
+  const clave = `gm.${app}.base`
+  const ls = (globalThis as { localStorage?: Storage }).localStorage
+  const nombre = ls?.getItem(clave) || `gm-${app}`
+  const alTerminar = () => {
+    const ult = Number(ls?.getItem(`${clave}.recarga`)) || 0
+    if (Date.now() - ult < 60_000) return
+    ls?.setItem(`${clave}.recarga`, String(Date.now()))
+    globalThis.location?.reload()
+  }
+  for (let i = 0; ; i++) {
+    try {
+      return await abrirDb(nombre, { alTerminar })
+    } catch (e) {
+      console.error("[base] no abre", nombre, e)
+      if (i >= 2) break
+      await new Promise((ok) => setTimeout(ok, 300 * (i + 1)))
+    }
+  }
+  const otra = `gm-${app}-${Date.now().toString(36)}`
+  const db = await abrirDb(otra, { alTerminar })
+  ls?.setItem(clave, otra)
+  return db
+}
+
+/**
  * Arma el runtime de una app. Todo lo que necesita la UI para arrancar SIN RED
  * sale de IndexedDB y del almacén seguro: esta función no hace ningún request.
  */
 export async function crearRuntime(config: ConfigApp): Promise<Runtime> {
-  const db = await abrirDb(`gm-${config.app}`)
+  const db = await abrirBaseDeLaApp(config.app)
   let deviceId = await kvGet<string>(db, "deviceId")
   if (!deviceId) {
     deviceId = uuidv4()
@@ -90,6 +124,7 @@ export async function crearRuntime(config: ConfigApp): Promise<Runtime> {
       appVersion: config.version,
       usuarioActual: () => auth.sesion?.user.id ?? null,
       tokenDe: (uid, forzar) => auth.tokenAparcado(uid, forzar),
+      ...config.cola,
     },
     reloj.ahora,
   )
@@ -145,7 +180,6 @@ export async function crearRuntime(config: ConfigApp): Promise<Runtime> {
       sync.iniciar()
     })()
   })
-  if (auth.estado === "autenticado") sync.iniciar()
   alCambiarPrimerPlano((activo) => sync.setPrimerPlano(activo))
 
   // Actualización con un botón: al abrir, al volver a primer plano y cada 30 min (con señal y sesión)
@@ -182,7 +216,7 @@ export async function crearRuntime(config: ConfigApp): Promise<Runtime> {
     void alarma.enviarToken()
   })
 
-  return {
+  const rt: Runtime = {
     config, db, deviceId, api, auth, replica, outbox, sync, reloj, red, actualizacion, alarma,
     async salir() {
       if (outbox.contadores.pendientes > 0) {
@@ -196,4 +230,7 @@ export async function crearRuntime(config: ConfigApp): Promise<Runtime> {
       else await auth.salir()
     },
   }
+  if (config.alArmar) await config.alArmar(rt).catch((e) => console.error("[arranque]", e))
+  if (auth.estado === "autenticado") sync.iniciar()
+  return rt
 }

@@ -17,5 +17,8 @@ project(':gm-capacitor-alarma').projectDir = new File('../../../packages/capacit
 include ':gm-capacitor-archivos'
 project(':gm-capacitor-archivos').projectDir = new File('../../../packages/capacitor-archivos/android')
 
+include ':gm-capacitor-avisos'
+project(':gm-capacitor-avisos').projectDir = new File('../../../packages/capacitor-avisos/android')
+
 include ':gm-capacitor-lector'
 project(':gm-capacitor-lector').projectDir = new File('../../../packages/capacitor-lector/android')

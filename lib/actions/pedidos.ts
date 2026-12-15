@@ -52,6 +52,7 @@ import {
 } from "@/lib/pricing/resolver"
 import { conPreciosDelPedido, leerFichaComercial, TIPOS_BONIF_FICHA } from "@/lib/pedidos/condiciones-pedido"
 import { recalcularBonificadosPedido } from "@/lib/pedidos/mercaderia-bonificada"
+import { avisarCambioDeCantidad, confirmarEstadoEnVenta, dejarParaDevolver } from "@/lib/deposito/en-venta"
 import { ErrorReglaPedido, MSG_SIN_LISTA, MSG_SIN_METODO } from "@/lib/pedidos/errores"
 import { columnasPedido, condicionDeFicha, condicionDePedido, COLS_CONDICION_PEDIDO } from "@/lib/pedidos/condicion-pago-pedido"
 export type { CondicionSegmento, CondicionProveedor, CondicionMarca } from "@/lib/pricing/resolver"
@@ -1187,7 +1188,10 @@ export async function updatePedidoStatus(pedidoId: string, status: string) {
   return { success: true }
 }
 
-// P2-20: imprimir pasa a "impreso" SOLO un pedido pendiente / en venta. Antes lo
+// 15/12/2026: un pedido "en venta" (el vendedor lo está levantando, ahora también desde la
+// app) se puede imprimir pero SIGUE en venta: pasarlo a "impreso" lo mandaba a depósito a
+// medio cargar. Pasa a pendiente cuando el vendedor confirma (o a mano, con el estado).
+// P2-20: imprimir pasa a "impreso" SOLO un pedido pendiente. Antes lo
 // hacía en cualquier estado: 001945, 001956 y 001972 volvieron de "sistema viejo"
 // a "impreso" al reimprimirlos. Devuelve el estado con que quedó el pedido.
 export async function marcarPedidoImpreso(pedidoId: string): Promise<{ success: true; estado: string | null }> {
@@ -1197,7 +1201,7 @@ export async function marcarPedidoImpreso(pedidoId: string): Promise<{ success: 
     .from("pedidos")
     .update({ estado: "impreso", ...(user ? { actualizado_por: user.id } : {}) })
     .eq("id", pedidoId)
-    .in("estado", ["en_venta", "pendiente"])
+    .eq("estado", "pendiente")
     .select("estado")
   if (error) throw new Error(error.message)
   if (data?.length) return { success: true, estado: "impreso" }
@@ -1752,7 +1756,9 @@ export async function agregarItemBonificado(
 export async function actualizarCantidadItem(
   itemId: string,
   pedidoId: string,
-  cantidad: number
+  cantidad: number,
+  /** deVendedor: si el depósito ya lo había separado, vuelve a verlo pendiente (lib/deposito/en-venta.ts) */
+  opts: { deVendedor?: boolean } = {}
 ) {
   if (cantidad <= 0) throw new Error("La cantidad debe ser mayor a 0")
   const supabase = await createClient()
@@ -1771,17 +1777,21 @@ export async function actualizarCantidadItem(
     .eq("id", itemId)
 
   if (error) throw error
+  if (opts.deVendedor) await avisarCambioDeCantidad(supabase, itemId)
 
   const total = await recalcularTotalPedido(supabase, pedidoId)
   return { success: true, subtotal, total }
 }
 
-export async function eliminarItemPedido(itemId: string, pedidoId: string) {
+export async function eliminarItemPedido(itemId: string, pedidoId: string, opts: { deVendedor?: boolean } = {}) {
   const supabase = await createClient()
   await assertPedidoEditable(supabase, pedidoId)
 
-  const { error } = await supabase.from("pedidos_detalle").delete().eq("id", itemId).eq("pedido_id", pedidoId)
-  if (error) throw error
+  // Sacado por el vendedor y ya separado en depósito: queda en 0 hasta que lo devuelvan al estante
+  if (!opts.deVendedor || !(await dejarParaDevolver(supabase, itemId))) {
+    const { error } = await supabase.from("pedidos_detalle").delete().eq("id", itemId).eq("pedido_id", pedidoId)
+    if (error) throw error
+  }
 
   const total = await recalcularTotalPedido(supabase, pedidoId)
   return { success: true, total }
@@ -1859,6 +1869,8 @@ async function repreciarItemsPedido(supabase: any, pedido: any, pedidoId: string
     ])
 
     for (const it of items || []) {
+      // Sacado por el vendedor, esperando que el depósito lo devuelva al estante
+      if (!it.es_bonificado && !(Number(it.cantidad) > 0)) continue
       const articulo = await fetchArticuloConDescuentos(supabase, it.articulo_id)
       const segmentoArt = detectarSegmento(articulo)
       const { listaId, metodoRaw, metodo, listaDatos, cond, segKey } = await resolverListaMetodoItem(
@@ -2110,7 +2122,12 @@ export async function aplicarMetodoPedidoVendedor(
 // "guardar cambios" (no toca el estado).
 export async function confirmarPedidoVendedor(
   pedidoId: string,
-  opts: { observaciones?: string; metodo_facturacion_pedido?: string } = {}
+  opts: {
+    observaciones?: string
+    metodo_facturacion_pedido?: string
+    /** Primer pedido de un cliente dado de alta en la calle: el "en_venta" se cierra "en_revision" */
+    a_revision?: boolean
+  } = {}
 ) {
   const supabase = await createClient()
   await assertPedidoEditable(supabase, pedidoId)
@@ -2146,17 +2163,19 @@ export async function confirmarPedidoVendedor(
   const patch: Record<string, any> = { actualizado_por: user.id }
   if (cierraCarrito) patch.precios_al = capturaActual(pedido.cliente_id)?.vigenciaAt || new Date().toISOString()
   if (opts.observaciones !== undefined) patch.observaciones = opts.observaciones || null
-  if (pedido.estado === "en_venta") patch.estado = "pendiente"
   const { error: updError } = await supabase.from("pedidos").update(patch).eq("id", pedidoId)
   if (updError) throw updError
 
   const total = await recalcularTotalPedido(supabase, pedidoId)
+  // Lo ÚLTIMO es el estado: hasta acá, si se corta, sigue "en_venta" y el reintento lo termina.
+  // Si el depósito ya lo venía preparando pasa a "en_preparacion", no vuelve a la cola.
+  const estado = cierraCarrito ? await confirmarEstadoEnVenta(supabase, pedidoId, !!opts.a_revision) : pedido.estado
 
   revalidatePath("/clientes-pedidos")
   return {
     success: true,
     numero_pedido: (pedido as any).numero_pedido as string | null,
-    estado: (patch.estado || pedido.estado) as string,
+    estado: estado as string,
     total,
   }
 }

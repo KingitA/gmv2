@@ -3,8 +3,9 @@
 // En la web el carrito ES un pedido "en_venta" en la base, guardado ítem a ítem: sin
 // señal eso no existe. Acá cada cambio del carrito se persiste en el acto (clave
 // `borrador:<usuario>:<cliente>`), así matar la app a mitad de un pedido no pierde
-// nada, y al confirmar viaja COMPLETO en una sola operación del outbox
-// (pedido.crear / pedido.editar). Un borrador por cliente, igual que la web retoma
+// nada. Desde la 0.4.23 (Juan, 15/12/2026) además se va SUBIENDO solo mientras se carga
+// (datos/en-vivo.ts): la oficina lo ve "en venta"; sin señal queda en la cola. La
+// confirmación sigue siendo una operación (pedido.crear / pedido.editar). Un borrador por cliente, igual que la web retoma
 // el "en_venta" abierto del cliente en vez de duplicar.
 //
 // El borrador guarda artículos y cantidades, NUNCA precios: el precio se calcula al
@@ -13,6 +14,9 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react"
 import { Emisor, useRuntime, useSesion, uuidv4, type Runtime } from "@gm/core"
 import { COND_VACIA, type CondPedido } from "../datasets"
+import type { EstadoVivo } from "./en-vivo"
+import { Escritor } from "./escritor"
+import type { Respaldo } from "./respaldo"
 import type { FichaListas } from "./segmentos"
 
 export interface ItemBorrador {
@@ -38,6 +42,8 @@ export interface ItemBorrador {
 export interface Prospecto {
   ficha: FichaListas
   combos: Array<{ lista_id: string; metodo: string }>
+  /** Datos ya cargados de un alta que el servidor rechazó: el formulario abre con ellos */
+  datos?: Record<string, unknown>
 }
 
 export interface Borrador {
@@ -59,18 +65,24 @@ export interface Borrador {
   prospecto?: Prospecto | null
   /** Viaje del calendario para el que se levanta (03/11/2026): el pedido sale con viaje_id */
   viaje?: { id: string; nombre: string; fecha: string } | null
+  /** Lo que ya subió de este pedido (datos/en-vivo.ts). Ausente = todavía nada */
+  vivo?: EstadoVivo | null
 }
 
 const PREFIJO = "borrador:"
 
-class AlmacenBorradores {
+export class AlmacenBorradores {
   private emisor = new Emisor()
   private mapa = new Map<string, Borrador>()
   private lista: Borrador[] = []
-  private cargado = false
-  private cola: Promise<unknown> = Promise.resolve()
+  private carga: Promise<void> | null = null
+  /** false = todavía no se leyó lo guardado: no se puede saber si el cliente tiene carrito */
+  listo = false
+  readonly escritor: Escritor
 
-  constructor(private rt: Runtime) {}
+  constructor(private rt: Pick<Runtime, "db">, private respaldo: Respaldo | null = null, escritor?: Escritor) {
+    this.escritor = escritor ?? new Escritor(() => rt.db)
+  }
 
   suscribir = (fn: () => void) => this.emisor.suscribir(fn)
   todos = () => this.lista
@@ -80,16 +92,22 @@ class AlmacenBorradores {
   }
 
   /** Lee todos los borradores del equipo (una vez; milisegundos, sin red). */
-  async cargar() {
-    if (this.cargado) return
-    this.cargado = true
-    const db = this.rt.db
-    const claves = (await db.getAllKeys("kv")).filter((k) => typeof k === "string" && k.startsWith(PREFIJO)) as string[]
-    for (const k of claves) {
-      const b = (await db.get("kv", k)) as Borrador | undefined
-      if (b?.clienteId) this.mapa.set(k, b)
-    }
-    this.publicar()
+  cargar(): Promise<void> {
+    this.carga ??= (async () => {
+      const db = this.rt.db
+      const claves = (await db.getAllKeys("kv")).filter((k) => typeof k === "string" && k.startsWith(PREFIJO)) as string[]
+      for (const k of claves) {
+        const b = (await db.get("kv", k)) as Borrador | undefined
+        // Lo que ya se tocó en esta apertura es más nuevo que lo leído
+        if (b?.clienteId && !this.mapa.has(k)) this.mapa.set(k, b)
+      }
+      this.listo = true
+      this.publicar()
+    })().catch((e) => {
+      this.carga = null // se vuelve a intentar: un error de lectura no es "no hay nada"
+      throw e
+    })
+    return this.carga
   }
 
   private publicar() {
@@ -101,33 +119,49 @@ class AlmacenBorradores {
     return this.mapa.get(this.clave(uid, clienteId)) ?? null
   }
 
-  /** Persiste y publica. La escritura es secuencial: el último estado siempre gana. */
-  guardar(uid: string, b: Borrador): Promise<void> {
-    const k = this.clave(uid, b.clienteId)
-    const fila = { ...b, actualizadoAt: new Date().toISOString() }
-    this.mapa.set(k, fila)
-    this.publicar()
-    const p = this.cola.then(() => this.rt.db.put("kv", fila, k)).then(() => {})
-    this.cola = p.catch(() => {})
-    return p
+  deUsuario(uid: string): Borrador[] {
+    return [...this.mapa].filter(([k]) => k.startsWith(`${PREFIJO}${uid}:`)).map(([, b]) => b)
   }
 
-  descartar(uid: string, clienteId: string): Promise<void> {
+  conUsuario(): Array<[string, Borrador]> {
+    return [...this.mapa].map(([k, b]) => [k.slice(PREFIJO.length).split(":")[0]!, b])
+  }
+
+  /**
+   * Persiste y publica. La escritura es secuencial: el último estado siempre gana. Rechaza si el
+   * equipo no pudo guardar (y enciende el cartel: Escritor.fallo).
+   */
+  guardar(uid: string, b: Borrador): Promise<void> {
+    const k = this.clave(uid, b.clienteId)
+    // Siempre posterior al anterior, aunque se atrase el reloj: decide qué copia es la última
+    const previo = Date.parse(this.mapa.get(k)?.actualizadoAt ?? "") || 0
+    const fila = { ...b, actualizadoAt: new Date(Math.max(Date.now(), previo + 1)).toISOString() }
+    this.mapa.set(k, fila)
+    this.publicar()
+    this.respaldo?.poner(`b:${uid}:${b.clienteId}`, fila)
+    return this.escritor.escribir(k, fila)
+  }
+
+  /**
+   * Saca el carrito del cliente. NO es "Descartar": solo se llama cuando el pedido ya está en
+   * otro lado del equipo (la cola, Descartados u otro cliente).
+   */
+  async soltar(uid: string, clienteId: string): Promise<void> {
     const k = this.clave(uid, clienteId)
     this.mapa.delete(k)
     this.publicar()
-    const p = this.cola.then(() => this.rt.db.delete("kv", k))
-    this.cola = p.catch(() => {})
-    return p
+    await this.escritor.escribir(k, undefined)
+    this.respaldo?.quitar(`b:${uid}:${clienteId}`)
   }
 }
 
-const almacenes = new WeakMap<Runtime, AlmacenBorradores>()
-export function almacenBorradores(rt: Runtime): AlmacenBorradores {
+const almacenes = new WeakMap<object, AlmacenBorradores>()
+/** El respaldo se conecta al abrir la app (recuperacion.ts), antes de la primera pantalla. */
+export function almacenBorradores(rt: Pick<Runtime, "db">, respaldo: Respaldo | null = null): AlmacenBorradores {
   let a = almacenes.get(rt)
   if (!a) {
-    almacenes.set(rt, (a = new AlmacenBorradores(rt)))
-    void a.cargar()
+    almacenes.set(rt, (a = new AlmacenBorradores(rt, respaldo)))
+    void a.cargar().catch((e) => console.error("[borradores]", e))
   }
   return a
 }
@@ -154,7 +188,6 @@ export interface ManejoBorrador {
   borrador: Borrador | null
   /** Aplica un cambio (crea el borrador si no existía) y lo persiste en el acto. */
   cambiar(fn: (b: Borrador) => Borrador, base?: () => Borrador): void
-  descartar(): Promise<void>
 }
 
 export function useBorrador(clienteId: string | undefined, clienteNombre = ""): ManejoBorrador {
@@ -168,13 +201,17 @@ export function useBorrador(clienteId: string | undefined, clienteNombre = ""): 
   const cambiar = useCallback(
     (fn: (b: Borrador) => Borrador, base?: () => Borrador) => {
       if (!clienteId || !uid) return
-      const actual = almacen.de(uid, clienteId) ?? base?.() ?? nuevoBorrador(clienteId, clienteNombre)
-      void almacen.guardar(uid, fn(actual))
+      const aplicar = () => {
+        const actual = almacen.de(uid, clienteId) ?? base?.() ?? nuevoBorrador(clienteId, clienteNombre)
+        // (si falla la escritura, el cartel de Escritor.fallo frena la pantalla)
+        return almacen.guardar(uid, fn(actual))
+      }
+      // Recién abierta la app: primero leer lo guardado, para no empezar un carrito encima de otro
+      void (almacen.listo ? aplicar() : almacen.cargar().then(aplicar)).catch((e) => console.error("[borradores]", e))
     },
     [almacen, uid, clienteId, clienteNombre],
   )
-  const descartar = useCallback(() => (clienteId && uid ? almacen.descartar(uid, clienteId) : Promise.resolve()), [almacen, uid, clienteId])
-  return { borrador, cambiar, descartar }
+  return { borrador, cambiar }
 }
 
 // ── Operaciones puras sobre el carrito (mismas reglas que la web) ──

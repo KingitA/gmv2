@@ -14,6 +14,7 @@
 
 import { fetchAllRows } from "@/lib/supabase/fetch-all"
 import { ESTADOS_PREPARABLES } from "./picking"
+import { comoLoVeElDeposito } from "./en-venta"
 import { idsClientesEmpleados } from "@/lib/personal/empleados"
 import { esCargadoEnDeposito } from "@/lib/pedidos/origen-deposito"
 
@@ -66,5 +67,6 @@ export async function cargarColaResumen(supabase: any) {
     for (const d of hechos as any[]) resueltos.set(d.pedido_id, (resueltos.get(d.pedido_id) || 0) + 1)
   })
 
-  return pedidos.map((p) => ({ ...p, progreso: { total: totales.get(p.id) || 0, resueltos: resueltos.get(p.id) || 0 } }))
+  // Un "en_venta" recién empezado, todavía sin artículos, no es para preparar
+  return pedidos.filter((p) => p.estado !== "en_venta" || (totales.get(p.id) || 0) > 0).map((p) => ({ ...comoLoVeElDeposito(p), progreso: { total: totales.get(p.id) || 0, resueltos: resueltos.get(p.id) || 0 } }))
 }

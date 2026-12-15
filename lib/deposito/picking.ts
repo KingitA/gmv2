@@ -15,9 +15,12 @@
 import { nowArgentina } from "@/lib/utils"
 import { estadoItemPicking } from "./bonificados"
 import { recalcularBonificadosPedido } from "@/lib/pedidos/mercaderia-bonificada"
+import { comoLoVeElDeposito, esDescartadoPorVendedor, esParaDevolver, limpiarDevueltos } from "./en-venta"
 import { getOCrearSesion, getPreparadoresPedido, getUsuarioActual } from "./preparadores"
 
-export const ESTADOS_PREPARABLES = ["pendiente", "en_preparacion", "impreso"]
+// en_venta (Juan 15/12/2026): se puede ir preparando mientras el vendedor lo carga. Sigue
+// "en_venta" hasta que confirma y hasta entonces no se puede cerrar. Ver ./en-venta.ts
+export const ESTADOS_PREPARABLES = ["pendiente", "en_preparacion", "impreso", "en_venta"]
 
 /** Error con status HTTP: las routes lo devuelven tal cual; los handlers lo mapean a rechazo/transitorio. */
 export class ErrorDeposito extends Error {
@@ -37,7 +40,7 @@ export async function abrirPicking(supabase: any, pedido_id: string, usuarioDado
   const { data: pedido, error: pedidoError } = await supabase
     .from("pedidos")
     .select(`
-        id, numero_pedido, estado,
+        id, numero_pedido, estado, observaciones,
         clientes(id, nombre, razon_social),
         pedidos_detalle(
           id, cantidad, articulo_id,
@@ -55,11 +58,11 @@ export async function abrirPicking(supabase: any, pedido_id: string, usuarioDado
   // cada uno con su sesión.
   const usuario = usuarioDado ?? (await getUsuarioActual(supabase))
   await getOCrearSesion(supabase, pedido_id, usuario)
-  if (pedido.estado !== "en_preparacion") await pasarAEnPreparacion(supabase, pedido)
+  if (!SIN_PASAR_A_PREPARACION.includes(pedido.estado)) await pasarAEnPreparacion(supabase, pedido)
 
   // Quién preparó cada renglón (para mostrar badges y bloquear los tomados por otro)
   const preparadores = await getPreparadoresPedido(supabase, pedido_id)
-  return { pedido, preparadores, usuario: { id: usuario.id, nombre: usuario.nombre } }
+  return { pedido: comoLoVeElDeposito(pedido), preparadores, usuario: { id: usuario.id, nombre: usuario.nombre } }
 }
 
 /**
@@ -94,17 +97,30 @@ export async function aplicarPickingItem(supabase: any, args: ArgsPickingItem, u
 
   const { data: det, error: detErr } = await supabase
     .from("pedidos_detalle")
-    .select("id, pedido_id, articulo_id, cantidad")
+    .select("id, pedido_id, articulo_id, cantidad, es_bonificado")
     .eq("id", pedido_detalle_id)
     .single()
-  if (detErr || !det) throw new ErrorDeposito("Renglón no encontrado", 404)
+  if (detErr || !det) throw new ErrorDeposito("Este artículo ya no está en el pedido (lo sacaron): si lo habías separado, devolvelo al estante.", 404, { codigo: "renglon_sacado" })
 
   const { data: pedido } = await supabase.from("pedidos").select("id, estado").eq("id", det.pedido_id).maybeSingle()
   if (args.exigirPedidoAbierto && (!pedido || !ESTADOS_PREPARABLES.includes(pedido.estado))) {
     throw new ErrorDeposito("El pedido ya se cerró: este cambio no se aplicó.", 409, { codigo: "pedido_cerrado" })
   }
 
-  const estado_item = estadoItemPicking(cantidad_preparada, Number(args.cantidad_pedida ?? det.cantidad), !!es_faltante)
+  // El vendedor lo sacó y acá se había separado: marcarlo en 0 = "ya lo devolví al estante"
+  if (esParaDevolver(det)) {
+    if (cantidad_preparada > 0) {
+      throw new ErrorDeposito("El vendedor sacó este artículo del pedido: devolvé al estante lo que separaste y ponelo en 0.", 409, { codigo: "renglon_sacado" })
+    }
+    await limpiarDevueltos(supabase, det.pedido_id, det.id)
+    return { ...det, cantidad_preparada: 0, estado_item: "FALTANTE", bonificados_actualizados: await recalcularBonificados(supabase, det.pedido_id), preparado_por: null }
+  }
+
+  // Contra lo que el pedido pide AHORA: la cantidad pudo cambiar desde que el equipo la vio
+  const pedida = Number(det.cantidad)
+  const estado_item = pedido?.estado === "en_venta" && cantidad_preparada > pedida && !es_faltante
+    ? "PENDIENTE" // separó de más porque el vendedor bajó la cantidad: lo tiene que corregir
+    : estadoItemPicking(cantidad_preparada, pedida, !!es_faltante)
 
   // ── Traba: el renglón lo tomó otra persona → no se puede tocar ──
   const leerReg = async () => {
@@ -168,7 +184,7 @@ export async function aplicarPickingItem(supabase: any, args: ArgsPickingItem, u
   if (estado_item === "PENDIENTE" && reg) await supabase.from("picking_items").delete().eq("id", reg.id)
 
   // Primer renglón marcado sin haber "abierto" el pedido (app offline): queda en preparación
-  if (pedido && pedido.estado !== "en_preparacion" && ESTADOS_PREPARABLES.includes(pedido.estado) && estado_item !== "PENDIENTE") {
+  if (pedido && !SIN_PASAR_A_PREPARACION.includes(pedido.estado) && ESTADOS_PREPARABLES.includes(pedido.estado) && estado_item !== "PENDIENTE") {
     await pasarAEnPreparacion(supabase, pedido)
   }
 
@@ -186,7 +202,9 @@ export async function aplicarPickingItem(supabase: any, args: ArgsPickingItem, u
 // Hasta que se aplique, todo anda igual sin ella (soltar vuelve a "pendiente").
 
 const SIN_COLUMNA_ESTADO_ANTES = /estado_antes_preparacion/i
-const ESTADOS_DE_COLA = ["pendiente", "impreso"]
+const ESTADOS_DE_COLA = ["pendiente", "impreso", "en_venta"]
+/** Abrirlos o marcar un renglón no les cambia el estado (en_venta: lo cambia el vendedor al confirmar). */
+const SIN_PASAR_A_PREPARACION = ["en_preparacion", "en_venta"]
 
 /** Pasa el pedido a "en preparación" recordando de dónde venía (pendiente / impreso). */
 async function pasarAEnPreparacion(supabase: any, pedido: { id: string; estado: string }) {
@@ -252,6 +270,8 @@ async function renglonesACero(supabase: any, pedido_id: string) {
   if (dErr) throw dErr
   const { error: pErr } = await supabase.from("picking_items").delete().in("pedido_detalle_id", ids)
   if (pErr) throw pErr
+  // Todo vuelve al estante: lo que el vendedor había sacado ya no espera nada
+  await limpiarDevueltos(supabase, pedido_id)
   return ids.length
 }
 
@@ -272,7 +292,7 @@ export async function reiniciarPreparacion(supabase: any, pedido_id: string, qui
 
   const renglones = await renglonesACero(supabase, pedido_id)
   await getOCrearSesion(supabase, pedido_id, usuario)
-  if (pedido.estado !== "en_preparacion") await pasarAEnPreparacion(supabase, pedido)
+  if (!SIN_PASAR_A_PREPARACION.includes(pedido.estado)) await pasarAEnPreparacion(supabase, pedido)
   return { ok: true, renglones }
 }
 
@@ -390,8 +410,17 @@ async function actualizarConCarga(supabase: any, pedido_id: string, cambios: Rec
 export async function cerrarPicking(supabase: any, pedido_id: string, carga: CargaPedido = {}) {
   if (!pedido_id) throw new ErrorDeposito("pedido_id requerido", 400)
 
-  const { data: pedido } = await supabase.from("pedidos").select("id, estado").eq("id", pedido_id).maybeSingle()
+  const { data: pedido } = await supabase.from("pedidos").select("id, estado, observaciones").eq("id", pedido_id).maybeSingle()
   if (!pedido) throw new ErrorDeposito("Pedido no encontrado", 404)
+
+  if (pedido.estado === "en_venta") {
+    throw new ErrorDeposito(
+      esDescartadoPorVendedor(pedido)
+        ? "El vendedor descartó este pedido: devolvé la mercadería al estante y poné cada artículo en 0."
+        : "El vendedor todavía está cargando este pedido. Lo que preparaste queda guardado: se puede finalizar cuando el vendedor lo confirme.",
+      409, { codigo: "vendedor_cargando" },
+    )
+  }
 
   if (!ESTADOS_PREPARABLES.includes(pedido.estado)) {
     // Ya lo cerró otro equipo (o este mismo, en un reintento): no se repite nada.

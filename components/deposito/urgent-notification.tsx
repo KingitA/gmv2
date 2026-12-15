@@ -53,6 +53,8 @@ export function UrgentOrderNotification() {
           // Solo si está en la cola del depósito (pendiente, en preparación o impreso:
           // casi todos los pedidos importados quedan "impreso", y antes no avisaban)
           if (!ESTADOS_PREPARABLES.includes(pedido.estado)) return
+          // El vendedor lo está cargando: cambia a cada rato. Avisa cuando lo confirma.
+          if (pedido.estado === "en_venta") return
 
           // Verificar que no haya alguien ya preparándolo
           const { data: sesionExistente } = await supabase

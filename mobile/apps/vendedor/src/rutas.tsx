@@ -6,6 +6,7 @@ import { Retiro } from "./pantallas/Retiro"
 import { Estadisticas } from "./pantallas/Estadisticas"
 import { Precios } from "./pantallas/Precios"
 import { Pedidos } from "./pantallas/pedidos/Pedidos"
+import { Descartados } from "./pantallas/pedidos/Descartados"
 import { PedidoDetalle } from "./pantallas/pedidos/PedidoDetalle"
 import { MarcoPedido } from "./pantallas/pedido-nuevo/Marco"
 import { DatosClienteNuevo, VentaNueva } from "./pantallas/pedido-nuevo/VentaNueva"
@@ -38,6 +39,7 @@ export const rutas: RouteObject[] = [
   { path: "/pago", element: <Pago /> },
 
   { path: "/pedidos", element: <Pedidos /> },
+  { path: "/pedidos/descartados", element: <Descartados /> },
   { path: "/pedidos/:id", element: <PedidoDetalle /> },
 
   // Pedido en curso: el marco sostiene borrador + motor de precios + hojas comunes

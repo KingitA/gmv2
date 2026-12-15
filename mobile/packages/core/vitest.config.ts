@@ -6,6 +6,8 @@ const r = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 export default defineConfig({
   resolve: {
     alias: {
+      // Handlers del servidor (lib/mobile/outbox) en pruebas de punta a punta
+      "@": r("../../.."),
       "@gm/pricing": r("../../../lib/pricing/isomorfico.ts"),
       "@gm/contrato": r("../../../lib/mobile/contrato.ts"),
       "@gm/deposito": r("../../../lib/deposito/bonificados.ts"),
