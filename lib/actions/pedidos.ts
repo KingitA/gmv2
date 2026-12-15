@@ -52,7 +52,7 @@ import {
 } from "@/lib/pricing/resolver"
 import { conPreciosDelPedido, leerFichaComercial, TIPOS_BONIF_FICHA } from "@/lib/pedidos/condiciones-pedido"
 import { recalcularBonificadosPedido } from "@/lib/pedidos/mercaderia-bonificada"
-import { exigirCargaDesdeLaApp, vendedorQueCarga } from "@/lib/pedidos/quien-carga"
+import { exigirAltaDesdeLaApp, exigirCargaDesdeLaApp, vendedorQueCarga } from "@/lib/pedidos/quien-carga"
 import { avisarCambioDeCantidad, confirmarEstadoEnVenta, dejarParaDevolver } from "@/lib/deposito/en-venta"
 import { ErrorReglaPedido, MSG_SIN_LISTA, MSG_SIN_METODO } from "@/lib/pedidos/errores"
 import { columnasPedido, condicionDeFicha, condicionDePedido, COLS_CONDICION_PEDIDO } from "@/lib/pedidos/condicion-pago-pedido"
@@ -723,10 +723,11 @@ export async function createPedido(data: {
 
   const { data: clienteInfo, error: clienteError } = await supabase
     .from("clientes")
-    .select("id, vendedor_id, provincia, condicion_pago_tipo, plazo_dias, forma_pago, cheque_dias_desde, cheque_dias_hasta")
+    .select("id, vendedor_id, vendedor2_id, provincia, condicion_pago_tipo, plazo_dias, forma_pago, cheque_dias_desde, cheque_dias_hasta")
     .eq("id", data.cliente_id)
     .single()
   if (clienteError || !clienteInfo) throw new Error(`Cliente no encontrado: ${clienteError?.message || data.cliente_id}`)
+  await exigirAltaDesdeLaApp(supabase, clienteInfo)
   // Pedido tomado en un dispositivo (null en la web): ver lib/mobile/contexto-captura.ts
   const captura = capturaActual(data.cliente_id)
 

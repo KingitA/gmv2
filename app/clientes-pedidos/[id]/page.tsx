@@ -6,7 +6,8 @@ import { createClient } from "@/lib/supabase/client"
 import { CondicionPagoPedido } from "@/components/pedidos/CondicionPagoPedido"
 import { CONDICION_VACIA, textoCondicionPago, type CondicionPago } from "@/lib/clientes/condicion-pago"
 import { columnasPedido, condicionDeFicha, condicionDePedido } from "@/lib/pedidos/condicion-pago-pedido"
-import { agregarItemPedido, eliminarItemPedido, guardarItemsPedido, actualizarEncabezadoPedido, guardarCondicionesPedido } from "@/lib/actions/pedidos"
+import { agregarItemPedido, eliminarItemPedido, guardarItemsPedido, actualizarEncabezadoPedido, guardarCondicionesPedido, asignarVendedorRenglon } from "@/lib/actions/pedidos"
+import { partesDe } from "@/lib/pedidos/vendedores-renglon"
 import { MercaderiaCuposPedido } from "@/components/pedidos/MercaderiaCuposPedido"
 import { SegmentacionCondiciones, condRowsToProveedor, condRowsToMarca, EMPTY_SEGMENTACION, type SegmentacionValue } from "@/components/pedidos/SegmentacionCondiciones"
 import { esPedidoEditable, puedeEditarCondiciones, puedeEditarEntrega, transicionesManuales, motivoBloqueo, ESTADO_LABEL, TIPOS_FACTURA_PEDIDO } from "@/lib/pedidos/estados"
@@ -103,13 +104,13 @@ export default function PedidoEditPage() {
         lista_perf0_pedido_id, metodo_perf0_pedido,
         lista_perf_plus_pedido_id, metodo_perf_plus_pedido,
         condicion_pago_tipo_pedido, plazo_dias_pedido, forma_pago_pedido, cheque_dias_desde_pedido, cheque_dias_hasta_pedido,
-        vendedor_id,
+        vendedor_id, vendedor2_id, vendedores_ids,
         clientes (nombre_razon_social, cuit, direccion, metodo_facturacion, lista_precio_id, condicion_entrega, vendedor_id, lista_limpieza_id, lista_perf0_id, lista_perf_plus_id,
           condicion_pago_tipo, plazo_dias, forma_pago, cheque_dias_desde, cheque_dias_hasta),
         vendedores (nombre)
       `).eq("id", id).single(),
       supabase.from("pedidos_detalle").select(`
-        id, cantidad, cantidad_preparada, estado_item, precio_base, precio_final, subtotal, es_bonificado,
+        id, cantidad, cantidad_preparada, estado_item, precio_base, precio_final, subtotal, es_bonificado, vendedores,
         articulos (id, sku, descripcion, segmento_precio, iva_ventas, categoria, rubros:rubro_id (slug), proveedores:proveedor_id (nombre))
       `).eq("pedido_id", id).order("created_at" as any),
       supabase.from("listas_precio").select("id, nombre, codigo").eq("activo", true).order("nombre"),
@@ -231,6 +232,23 @@ export default function PedidoEditPage() {
       precio_final: item.precio_final ?? 0,
       cantidad: item.cantidad ?? 0,
       estado_item: item.estado_item || "PENDIENTE",
+    }
+  }
+
+  // Pedido de dos vendedores: de quién es cada artículo (y su comisión)
+  const nombreVendedor = (v: string) => vendedores.find((x) => x.id === v)?.nombre || "Vendedor dado de baja"
+  const compartido = !!pedido?.vendedor2_id
+  const [asignando, setAsignando] = useState<string | null>(null)
+
+  async function asignarVendedor(item: any, vendedorId: string) {
+    setAsignando(item.id)
+    try {
+      await asignarVendedorRenglon(item.id, id, vendedorId)
+      setItems(prev => prev.map(i => i.id === item.id ? { ...i, vendedores: { [vendedorId]: Number(i.cantidad) } } : i))
+    } catch (err: any) {
+      alert(err.message || "No se pudo cambiar el vendedor")
+    } finally {
+      setAsignando(null)
     }
   }
 
@@ -438,7 +456,7 @@ export default function PedidoEditPage() {
               <h1 className="text-xl font-bold text-slate-800">Pedido #{pedido?.numero_pedido}</h1>
               <p className="text-sm text-slate-500">
                 {pedido?.clientes?.nombre_razon_social}
-                {pedido?.vendedores?.nombre ? ` · ${pedido.vendedores.nombre}` : ""}
+                {pedido?.vendedores?.nombre ? ` · ${pedido.vendedores.nombre}${compartido ? ` y ${nombreVendedor(pedido.vendedor2_id)}` : ""}` : ""}
               </p>
             </div>
           </div>
@@ -861,6 +879,25 @@ export default function PedidoEditPage() {
                           {item.articulos?.sku}
                           {item.articulos?.proveedores?.nombre ? ` · ${item.articulos.proveedores.nombre}` : ""}
                         </p>
+                        {compartido && !item.es_bonificado && (() => {
+                          const partes = Object.entries(partesDe(item, pedido.vendedor_id))
+                          if (!partes.length) return null
+                          return (
+                            <select
+                              className="mt-1 max-w-full rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700 disabled:opacity-70"
+                              title="De quién es el artículo (y la comisión)"
+                              aria-label={`Vendedor de ${item.articulos?.descripcion || "el artículo"}`}
+                              value={partes.length === 1 ? partes[0][0] : ""}
+                              disabled={!editable || asignando === item.id}
+                              onChange={(e) => e.target.value && asignarVendedor(item, e.target.value)}
+                            >
+                              {partes.length > 1 && <option value="">{partes.map(([v, n]) => `${nombreVendedor(v)} ${numero(n, 0, 2)}`).join(" + ")}</option>}
+                              {[...new Set([...(pedido.vendedores_ids || []), ...partes.map(([v]) => v)])].map((v: string) => (
+                                <option key={v} value={v}>{partes.length > 1 ? "Todo de " : ""}{nombreVendedor(v)}</option>
+                              ))}
+                            </select>
+                          )
+                        })()}
                       </div>
                     </div>
 

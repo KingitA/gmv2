@@ -315,6 +315,7 @@ function PedidoDetalleInner() {
 
   const eliminarPedido = async () => {
     if (!pedido || eliminando) return
+    if ((pedido as any).vendedor2_id) { alert("Este pedido es de dos vendedores: descartá tu parte desde la app."); return }
     if (!confirm(`¿Eliminar el pedido ${pedido.numero_pedido ? `Nº ${pedido.numero_pedido}` : ""} completo?`)) return
     setEliminando(true)
     try {
