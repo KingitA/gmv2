@@ -3,11 +3,11 @@ import { useLocation, useNavigate, useSearchParams } from "react-router"
 import { ordenarArticulos, type OrdenArticulos } from "@gm/vendedor"
 import type { Segmento } from "@gm/pricing"
 import { useRuntime, useSesion } from "@gm/core"
-import { COND_VACIA, type Articulo, type Cliente, type CondPedido, type OpPedido } from "../../datasets"
+import { COND_VACIA, type Articulo, type Cliente, type CondPedido, type OpPedido, type PedidoCompartido } from "../../datasets"
 import { aSumarConMinimo, conArticulo, conCantidad, minimoDe, nuevoBorrador, sinArticulo, useBorrador, type Borrador, type ItemBorrador, type Prospecto } from "../../datos/borradores"
 import type { IndiceCatalogo } from "../../datos/busqueda"
 import { pedidoEnVivo } from "../../datos/en-vivo-servicio"
-import { useCatalogo, useCliente, useVentas } from "../../datos/hooks"
+import { useCatalogo, useCliente, usePedidoCompartido, useVentas } from "../../datos/hooks"
 import { faltaListaMetodo, type FaltaListaMetodo } from "@gm/pricing"
 import { overridesDe, useInsumosBase, useMotoresLista, useMotorCliente, type MotorLocal } from "../../datos/precios"
 import { contadoInicial, descuentoContado, mercaderiaPctDe, useCondicionesFicha } from "../../datos/condiciones"
@@ -60,6 +60,8 @@ export interface PedidoEnCurso {
   /** Total con el 10 % contado ya descontado: lo que se ve en vivo */
   totalFinal: number
   totalItems: number
+  /** Cliente de dos vendedores: con quién, y lo que el otro cargó en el mismo pedido (null = no se comparte) */
+  compartido: (PedidoCompartido & { numero: string | null }) | null
   /** Descuentos del cliente sobre un artículo, en % (para mostrarlos en el catálogo; null = ninguno) */
   descuentos(articuloId: string): DescuentosArticulo | null
   /** Unidades de un artículo ya en el pedido (undefined = no está) */
@@ -189,12 +191,18 @@ export function ProveedorPedido({ clienteId, children }: { clienteId: string; ch
     () => faltaListaMetodo(lineas.map((l) => (l.fijo || !l.precio?.segmento ? null : (l.precio as { segmento: Segmento; sinLista: boolean; sinMetodo: boolean })))),
     [lineas],
   )
+  const filaCompartida = usePedidoCompartido(clienteId, borrador?.vivo?.pedidoId ?? borrador?.pedidoId, !!cliente?.compartido_con || !!borrador?.vivo?.compartido)
+  const compartido = useMemo<PedidoEnCurso["compartido"]>(() => {
+    const c = filaCompartida?.pedido.compartido
+    if (c) return { ...c, numero: filaCompartida!.pedido.numero_pedido }
+    return cliente?.compartido_con ? { con: cliente.compartido_con, otros: [], confirmo: null, yo_confirme: false, se_suma: false, numero: null } : null
+  }, [filaCompartida, cliente?.compartido_con])
   const cantidades = useMemo(() => new Map((borrador?.items || []).map((i) => [i.articuloId, i.cantidad])), [borrador?.items])
 
   const valor = useMemo<PedidoEnCurso>(
     () => ({
       clienteId, cliente, cargandoCliente, borrador, cond, motor, indice, catalogoVacio, ventas, orden, setOrden, ordenar, prospecto, setProspecto, motoresComparar, segmentos, falta, lineas, total, totalItems,
-      contado, totalFinal, descuentos,
+      contado, totalFinal, descuentos, compartido,
       // contado_todo vive en bonif_pedido (= servidor); null = quitarlo (cada artículo según su condición)
       setContadoTodo: (v) => cambiar((b) => {
         const { contado_todo: _, ...resto } = b.cond.bonif ?? {}
@@ -219,7 +227,7 @@ export function ProveedorPedido({ clienteId, children }: { clienteId: string; ch
       descartar, confirmar,
       cargarBorrador: (b) => cambiar(() => b, () => b),
     }),
-    [clienteId, cliente, cargandoCliente, borrador, cond, motor, indice, catalogoVacio, ventas, orden, setOrden, ordenar, prospecto, setProspecto, motoresComparar, segmentos, falta, lineas, total, totalItems, contado, totalFinal, descuentos, cantidades, cambiar, base, descartar, confirmar],
+    [clienteId, cliente, cargandoCliente, borrador, cond, motor, indice, catalogoVacio, ventas, orden, setOrden, ordenar, prospecto, setProspecto, motoresComparar, segmentos, falta, lineas, total, totalItems, contado, totalFinal, descuentos, compartido, cantidades, cambiar, base, descartar, confirmar],
   )
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>
 }

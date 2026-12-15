@@ -32,6 +32,9 @@ import { GET as rendicionesGET } from "@/app/api/viajante/rendiciones/route"
 import { GET as viajesGET } from "@/app/api/vendedor/viajes/route"
 import { GET as viajeGET } from "@/app/api/vendedor/viajes/[id]/route"
 import { fetchAllRows, fetchByIds } from "@/lib/supabase/fetch-all"
+import { esDescartadoPorVendedor } from "@/lib/deposito/en-venta"
+import { quienSoy, seSuma, vistaCompartida, type EquipoDelPedido } from "@/lib/pedidos/carrito-vivo"
+import { esPedidoEditable } from "@/lib/pedidos/estados"
 import { hoyISO, sumarDiasISO } from "@/lib/formato"
 import { ARTICULO_SELECT, mapArticuloVendedor } from "@/lib/vendedor/articulos-select"
 import { bonificacionesDesdeFilas } from "@/lib/vendedor/bonificaciones"
@@ -156,7 +159,7 @@ const catalogos: DatasetDef = {
 // ─── Cartera ─────────────────────────────────────────────────────────────────
 
 const CLIENTE_FICHA_COLS =
-  "id, nombre, razon_social, cuit, direccion, localidad, localidad_id, provincia, telefono, mail, condicion_iva, condicion_pago, condicion_entrega, metodo_facturacion, vendedor_id, codigo_cliente, lista_precio_id, lista:lista_precio_id(nombre), " +
+  "id, nombre, razon_social, cuit, direccion, localidad, localidad_id, provincia, telefono, mail, condicion_iva, condicion_pago, condicion_entrega, metodo_facturacion, vendedor_id, vendedor2_id, codigo_cliente, lista_precio_id, lista:lista_precio_id(nombre), " +
   // Condición y forma de pago + CP (condiciones de pago, fase 4 — 19/11/2026)
   "condicion_pago_tipo, plazo_dias, forma_pago, cheque_dias_desde, cheque_dias_hasta, codigo_postal"
 
@@ -180,6 +183,14 @@ export async function cargarClientesVendedor(ctx: CtxSync, ids?: string[]): Prom
     deudaVencidaClientes(ctx.supabase, cids),
   ])
   const fichaPorId = new Map(fichas.map((f: any) => [f.id, f]))
+  // Clientes de dos vendedores: con quién se comparte
+  const pares = fichas.filter((f: any) => f.vendedor2_id).flatMap((f: any) => [f.vendedor_id, f.vendedor2_id]).filter(Boolean)
+  const misVendedores = pares.length ? await vendedorIdsDe(ctx.supabase, ctx.sesion.user.id) : []
+  const nombres = new Map((await fetchByIds<{ id: string; nombre: string }>((ch) => ctx.supabase.from("vendedores").select("id, nombre").in("id", ch), [...new Set(pares)] as string[])).map((v) => [v.id, v.nombre]))
+  const compartidoCon = (f: any): string | null => {
+    const soy = quienSoy(misVendedores, f)
+    return soy ? nombres.get(soy.yo === f.vendedor_id ? f.vendedor2_id : f.vendedor_id) ?? "otro vendedor" : null
+  }
   const bonifPorCliente = new Map<string, any[]>()
   for (const b of bonifs as any[]) {
     const l = bonifPorCliente.get(b.cliente_id) || []
@@ -192,6 +203,7 @@ export async function cargarClientesVendedor(ctx: CtxSync, ids?: string[]): Prom
     return {
       ...(fichaPorId.get(c.id) || {}),
       ...c,
+      compartido_con: compartidoCon(fichaPorId.get(c.id)),
       bonificaciones: { viajante: b.viajante, mercaderia: b.mercaderia },
       deuda_vencida: d ? d.vencida : null,
       deuda_a_vencer: d ? d.a_vencer : null,
@@ -288,7 +300,7 @@ export const DIAS_PEDIDOS = 90
 export const TOPE_PEDIDOS = 250
 const ESTADOS_VIVOS = ["en_revision", "en_venta", "pendiente", "impreso", "en_preparacion"]
 
-export async function cargarPedidosVendedor(supabase: any, vendedorIds: string[], ids?: string[]): Promise<FilaReplica[]> {
+export async function cargarPedidosVendedor({ supabase, admin }: Pick<CtxSync, "supabase" | "admin">, vendedorIds: string[], ids?: string[]): Promise<FilaReplica[]> {
   if (!vendedorIds.length) return []
   let pedidoIds = ids
   if (!pedidoIds) {
@@ -309,7 +321,22 @@ export async function cargarPedidosVendedor(supabase: any, vendedorIds: string[]
     const d = await cargarDetallePedido(supabase, vendedorIds, id)
     return d ? ({ id, ...d } as FilaReplica) : null
   })
-  return filas.filter((f): f is FilaReplica => !!f)
+  return conLoDeCadaVendedor(admin, vendedorIds, filas.filter((f): f is FilaReplica => !!f))
+}
+
+/** Pedidos de dos vendedores: al equipo baja lo suyo para editar y lo del otro aparte (vistaCompartida). */
+async function conLoDeCadaVendedor(admin: any, vendedorIds: string[], filas: FilaReplica[]): Promise<FilaReplica[]> {
+  const compartidos = filas.filter((f: any) => f.pedido?.vendedor2_id)
+  if (!compartidos.length) return filas
+  const equipos = await fetchByIds<EquipoDelPedido>(
+    (ch) => admin.from("pedidos_equipos").select("movil_local_id, pedido_id, vendedor_id, confirmado_at").in("pedido_id", ch),
+    compartidos.map((f) => f.id),
+  )
+  return filas.map((f: any) => {
+    const soy = quienSoy(vendedorIds, f.pedido)
+    if (!soy) return f
+    return { ...f, pedido: vistaCompartida(f.pedido, soy, equipos, { seSuma: seSuma(f.pedido, equipos, soy.yo, esPedidoEditable, esDescartadoPorVendedor) }) }
+  })
 }
 
 const pedidos: DatasetDef = {
@@ -319,7 +346,7 @@ const pedidos: DatasetDef = {
   // El trigger de pedidos llegó con la migración de Depósito: sin él, snapshot
   requiereLogDe: ["pedidos"],
   async cargar(ctx, ids) {
-    return cargarPedidosVendedor(ctx.supabase, await vendedorIdsDe(ctx.supabase, ctx.sesion.user.id), ids)
+    return cargarPedidosVendedor(ctx, await vendedorIdsDe(ctx.supabase, ctx.sesion.user.id), ids)
   },
 }
 

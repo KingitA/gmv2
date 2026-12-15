@@ -10,7 +10,9 @@ import { DIAS_DESCARTADOS } from "../../datos/guardados"
 import { PedidosNoEnviados, useAccionesPedido } from "../../ui-guardado"
 import { useEncolar, usePedido, useRefrescarFilas } from "../../datos/hooks"
 import { preciosAl } from "../../datos/precios"
+import { condDeFila, condParaServidor } from "../../datos/cond-servidor"
 import { useVer } from "../pedido-nuevo/contexto"
+import { Compartido, LoDelOtro, TotalesCompartidos } from "../pedido-nuevo/LoDelOtro"
 import { BadgeEstado, fechaAR, formatCurrency, HojaConfirmar, Pantalla, SinDescargar, SinEnviar, useFotoZoom, useToast, useVolver, Vacio, ZoomFoto } from "../../ui"
 import { usePdfComprobantes } from "../../datos/comprobantes-pdf"
 
@@ -141,6 +143,7 @@ function PedidoServidor({ vista }: { vista: Vista }) {
   }, [pedido.pedidos_detalle, pendiente])
   // Renglones agregados desde el catálogo que todavía no salieron (no tienen renglón en el servidor)
   const nuevos = useMemo(() => (pendiente ? pendiente.items.filter((i) => !i.detalle_id) : []), [pendiente])
+  const compartido = pedido.compartido ?? null
   const bonificados = pedido.pedidos_detalle.filter((d) => d.es_bonificado)
 
   // Edición local con guardado automático (600 ms, igual que la web)
@@ -157,7 +160,7 @@ function PedidoServidor({ vista }: { vista: Vista }) {
       })),
       ...nuevos,
     ]
-    if (!items.length) { mostrar("Un pedido no puede quedar sin artículos: eliminá el pedido completo.", "err"); setLocal(null); return }
+    if (!items.length) { mostrar(compartido ? "Para sacar todo lo tuyo, tocá \"Sacar lo mío del pedido\" abajo." : "Un pedido no puede quedar sin artículos: eliminá el pedido completo.", "err"); setLocal(null); return }
     const payload: OpPedido = {
       local_id: pendiente?.local_id || crypto.randomUUID(),
       pedido_id: pedido.id,
@@ -165,6 +168,8 @@ function PedidoServidor({ vista }: { vista: Vista }) {
       items,
       cond: { metodo_facturacion_pedido: pedido.metodo_facturacion_pedido, lista_precio_pedido_id: pedido.lista_precio_pedido_id, bonif_pedido: pendiente?.cond?.bonif_pedido ?? (pedido.bonif_pedido ? { viajante: pedido.bonif_pedido.viajante ?? undefined, mercaderia: pedido.bonif_pedido.mercaderia ?? undefined } : null) },
       observaciones: pendiente?.observaciones ?? pedido.observaciones,
+      // Acá no se cambian condiciones ni observación: en uno compartido no se pisa lo del otro
+      ...(compartido ? { cond_base: pendiente?.cond ?? condParaServidor(condDeFila(pedido)), obs_base: pendiente?.observaciones ?? pedido.observaciones } : {}),
       precios_al: preciosAl(rt),
       // Guardar cantidades NO confirma un carrito "en venta" (igual que la web)
       confirmar: pendiente?.confirmar ?? false,
@@ -207,9 +212,10 @@ function PedidoServidor({ vista }: { vista: Vista }) {
       pie={
         <div className="border-t border-gray-200 bg-white px-4 py-3">
           <div className="mx-auto flex max-w-2xl items-center justify-between">
-            <span className="text-gray-500">Total</span>
+            <span className="text-gray-500">{compartido ? "Lo tuyo" : "Total"}</span>
             <span className="text-2xl font-bold text-gray-900">{formatCurrency(total)}</span>
           </div>
+          {compartido && <div className="mx-auto max-w-2xl"><TotalesCompartidos c={compartido} mio={total} /></div>}
         </div>
       }
     >
@@ -221,7 +227,7 @@ function PedidoServidor({ vista }: { vista: Vista }) {
             <button onClick={() => cliente && navigate(`/clientes/${cliente.id}`)} className="min-h-11 flex-1 text-left font-bold text-gray-900">{cliente?.nombre || "Sin cliente"} ›</button>
             {vista.cambios && vista.cambios.estado !== "rechazado" && <SinEnviar texto={vista.cambios.estado === "enviando" ? "enviando…" : "cambios sin enviar"} />}
           </div>
-          <p className="text-sm text-gray-500">{fechaAR(pedido.fecha)}</p>
+          <p className="flex items-center gap-2 text-sm text-gray-500">{fechaAR(pedido.fecha)} <Compartido con={compartido?.con} /></p>
           {pedido.observaciones && <p className="mt-2 text-sm text-gray-600">📝 {pedido.observaciones}</p>}
           {/* Condición de pago congelada en el pedido (fase 4 de condiciones de pago) */}
           {(() => {
@@ -270,6 +276,8 @@ function PedidoServidor({ vista }: { vista: Vista }) {
           {nuevos.map((i) => (
             <div key={i.articulo_id} className="rounded-xl border border-amber-200 bg-white"><RenglonLectura i={i} /><p className="px-3 pb-2 text-[11px] font-bold text-amber-700">⇪ agregado sin enviar</p></div>
           ))}
+          {compartido && renglones.length + nuevos.length === 0 && <p className="text-sm text-gray-500">No cargaste nada en este pedido.</p>}
+          {compartido && compartido.otros.length > 0 && <LoDelOtro c={compartido} />}
           {bonificados.map((d) => (
             <div key={d.id} className="flex items-center gap-3 rounded-xl border border-green-200 bg-green-50 p-3">
               <p className="min-w-0 flex-1 text-sm font-bold text-gray-900">{d.articulos?.descripcion || "Artículo"}</p>
@@ -317,13 +325,13 @@ function PedidoServidor({ vista }: { vista: Vista }) {
           </div>
         )}
 
-        {esPedidoEditable(pedido.estado) && (
-          <button onClick={eliminar.abrir} className="min-h-11 w-full rounded-xl border border-red-200 bg-white py-3 text-sm font-bold text-red-600">🗑 Eliminar pedido</button>
+        {esPedidoEditable(pedido.estado) && (!compartido || base.length > 0) && (
+          <button onClick={eliminar.abrir} className="min-h-11 w-full rounded-xl border border-red-200 bg-white py-3 text-sm font-bold text-red-600">{compartido ? "🗑 Sacar lo mío del pedido" : "🗑 Eliminar pedido"}</button>
         )}
       </div>
 
       <HojaConfirmar
-        abierta={eliminar.abierto} onCerrar={eliminar.cerrar} titulo={`¿Eliminar el pedido${pedido.numero_pedido ? ` Nº ${pedido.numero_pedido}` : ""} completo?`} confirmar="Eliminar" peligro
+        abierta={eliminar.abierto} onCerrar={eliminar.cerrar} titulo={compartido ? "¿Sacar lo que cargaste vos?" : `¿Eliminar el pedido${pedido.numero_pedido ? ` Nº ${pedido.numero_pedido}` : ""} completo?`} confirmar={compartido ? "Sacar" : "Eliminar"} peligro
         onConfirmar={() => {
           void (async () => {
             if (vista.cambios && vista.cambios.estado !== "enviando") await rt.outbox.retirar(vista.cambios.opKey)
@@ -332,7 +340,7 @@ function PedidoServidor({ vista }: { vista: Vista }) {
           })()
         }}
       >
-        No se puede deshacer.
+        {compartido ? `Lo de ${compartido.con} y lo de la oficina sigue en el pedido. ` : ""}No se puede deshacer.
       </HojaConfirmar>
       {(() => {
         const r = ver.ver?.startsWith("quitar:") ? renglones.find((x) => x.detalleId === ver.ver!.slice(7)) : null

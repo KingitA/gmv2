@@ -6,7 +6,7 @@
 import type { ItemOutbox } from "@gm/core"
 import { redondear } from "@gm/formato"
 import type {
-  Cliente, ClienteViaje, CuentaCliente, OpBonificaciones, OpClienteEditar, OpCobroAnular, OpPedido, PedidoDelViaje,
+  Cliente, ClienteViaje, CuentaCliente, OpBonificaciones, OpClienteEditar, OpCobroAnular, OpPedido, PedidoCompartido, PedidoDelViaje,
   PedidoVendedor, ViajeVendedor,
 } from "../datasets"
 
@@ -34,6 +34,19 @@ export interface PedidoVista {
   fila: PedidoVendedor | null
 }
 
+/** Lo que cargó el otro vendedor en un pedido compartido, en plata. */
+export const totalDelOtro = (c: PedidoCompartido | null | undefined) => r2((c?.otros ?? []).reduce((s, o) => s + o.precio_final * o.cantidad, 0))
+
+/**
+ * El pedido compartido al que va lo que se carga para este cliente: el que ya conoce el equipo o,
+ * si todavía no subió nada, al que el servidor lo va a sumar (mismo criterio: se_suma, el más nuevo).
+ */
+export function pedidoCompartidoDe(filas: PedidoVendedor[], clienteId: string, pedidoId: string | null | undefined): PedidoVendedor | null {
+  const suyos = filas.filter((f) => f.pedido.compartido && f.pedido.cliente_id === clienteId)
+  if (pedidoId) return suyos.find((f) => f.id === pedidoId) ?? null
+  return suyos.filter((f) => f.pedido.compartido!.se_suma).sort((a, b) => b.pedido.created_at.localeCompare(a.pedido.created_at))[0] ?? null
+}
+
 export const idLocal = (localId: string) => `local:${localId}`
 export const esIdLocal = (id: string | undefined) => !!id && id.startsWith("local:")
 
@@ -58,7 +71,7 @@ export function pedidosVisibles(filas: PedidoVendedor[], ops: ItemOutbox[]): Ped
       numero_pedido: f.pedido.numero_pedido,
       fecha: f.pedido.fecha,
       estado: f.pedido.estado,
-      total: e && e.op.estado !== "rechazado" ? e.p.vista.total : Number(f.pedido.total) || 0,
+      total: e && e.op.estado !== "rechazado" ? r2(e.p.vista.total + totalDelOtro(f.pedido.compartido)) : Number(f.pedido.total) || 0,
       cliente: f.pedido.clientes ? { id: f.pedido.clientes.id, nombre: f.pedido.clientes.nombre } : null,
       local: null,
       cambios: e ? { opKey: e.op.key, estado: e.op.estado as EstadoLocal, error: e.op.error, payload: e.p } : null,

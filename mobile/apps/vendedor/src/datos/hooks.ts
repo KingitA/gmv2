@@ -5,7 +5,7 @@ import {
   type ProveedorCatalogo, type ViajeVendedor, type ZonaViaje,
 } from "../datasets"
 import { crearIndice, type IndiceCatalogo } from "./busqueda"
-import { clientesVisibles, cuentaVacia, cuentaVisible, pedidosVisibles, viajesVisibles, type PedidoVista } from "./overlay"
+import { clientesVisibles, cuentaVacia, cuentaVisible, pedidoCompartidoDe, pedidosVisibles, viajesVisibles, type PedidoVista } from "./overlay"
 
 export { uuidv4 }
 
@@ -125,6 +125,27 @@ export function usePedidos(): { pedidos: PedidoVista[]; cargando: boolean } {
   const { filas, cargando } = useDataset<PedidoVendedor>(DS.pedidos)
   const ops = useNoEnviados()
   return { pedidos: useMemo(() => pedidosVisibles(filas, ops), [filas, ops]), cargando }
+}
+
+/** Cada cuánto se busca lo que cargó el otro vendedor mientras se levanta un pedido compartido. */
+const CADA_COMPARTIDO_MS = 15_000
+
+/**
+ * El pedido compartido de este cliente (lo del otro vendedor), al día mientras la pantalla está
+ * abierta y hay señal. null = el cliente no se comparte o todavía nadie cargó nada.
+ */
+export function usePedidoCompartido(clienteId: string, pedidoId: string | null | undefined, compartido: boolean): PedidoVendedor | null {
+  const { filas } = useDataset<PedidoVendedor>(DS.pedidos)
+  const { sync } = useRuntime()
+  const online = useOnline()
+  useEffect(() => {
+    if (!compartido || !online) return
+    const traer = () => { if (document.visibilityState === "visible") void sync.dataset(DS.pedidos).catch(() => {}) }
+    traer()
+    const t = setInterval(traer, CADA_COMPARTIDO_MS)
+    return () => clearInterval(t)
+  }, [sync, online, compartido])
+  return useMemo(() => pedidoCompartidoDe(filas, clienteId, pedidoId), [filas, clienteId, pedidoId])
 }
 
 export function usePedido(id: string | undefined) {

@@ -2,8 +2,8 @@
 // Funciones PURAS (las usan el carrito, el pedido en vivo y los tests).
 
 import { normalizarCondicion } from "@gm/condicion-pago"
-import type { CondPedido, OpPedido } from "../datasets"
-import { segsDesdeServidor, segsParaServidor } from "./segmentos"
+import type { CondPedido, OpPedido, PedidoVendedor } from "../datasets"
+import { haySegsPedido, segsDesdeServidor, segsParaServidor } from "./segmentos"
 
 export const bonifVacia = (b: CondPedido["bonif"]) => !b || (["general", "viajante", "mercaderia", "contado"] as const).every((t) => !b[t] || !Object.keys(b[t]!).length)
 
@@ -20,6 +20,16 @@ export function condDesdePayload(c: OpPedido["cond"] | null | undefined): CondPe
     ...(Object.keys(merc).length ? { mercaderia: merc } : {}),
     ...(segsDesdeServidor(c) ? { segs: segsDesdeServidor(c) } : {}),
     ...(c?.condicion_pago_pedido ? { condPago: c.condicion_pago_pedido } : {}),
+  }
+}
+
+/** Lista, método y descuentos que tiene un pedido del servidor. */
+export function condDeFila(ped: Pick<PedidoVendedor["pedido"], "metodo_facturacion_pedido" | "lista_precio_pedido_id" | "bonif_pedido">): Pick<CondPedido, "metodo" | "lista" | "bonif" | "segs"> {
+  const segs = segsDesdeServidor(ped as unknown as Record<string, unknown>)
+  return {
+    metodo: ped.metodo_facturacion_pedido || "", lista: ped.lista_precio_pedido_id || "",
+    bonif: ped.bonif_pedido && typeof ped.bonif_pedido === "object" ? ped.bonif_pedido : null,
+    ...(haySegsPedido(segs) ? { segs } : {}),
   }
 }
 

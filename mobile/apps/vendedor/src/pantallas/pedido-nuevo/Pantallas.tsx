@@ -20,6 +20,7 @@ import { CuadroSegmentos, textoSegmentos } from "../segmentos-ui"
 import { haySegsPedido } from "../../datos/segmentos"
 import { BarraComparar, CeldasComparar } from "./VentaNueva"
 import { DIAS_DESCARTADOS } from "../../datos/guardados"
+import { CargoElOtro, Compartido, LoDelOtro, TotalesCompartidos } from "./LoDelOtro"
 import { MercaderiaCupo } from "./MercaderiaCupo"
 import { ListaMetodoPedido } from "./ListaMetodoPedido"
 import { CondicionPagoPedido } from "./CondicionPagoPedido"
@@ -63,7 +64,7 @@ export function ElegirCliente() {
             <div className="px-4 pt-2">
               {/* replace: atrás desde el catálogo vuelve a donde estaba el vendedor, no al selector (igual que la web) */}
               <button onClick={() => navigate(`/pedido/nuevo/${c.id}`, { replace: true })} className="h-[76px] w-full rounded-xl border border-gray-200 bg-white px-4 text-left shadow-sm">
-                <p className="truncate font-bold text-gray-900">{c.nombre}</p>
+                <p className="flex items-center gap-2 font-bold text-gray-900"><span className="truncate">{c.nombre}</span><Compartido con={c.compartido_con} corto /></p>
                 <p className="truncate text-sm text-gray-500">{[c.direccion, c.localidad].filter(Boolean).join(" · ") || "—"}</p>
               </button>
             </div>
@@ -135,6 +136,7 @@ function useFilaDe() {
       onActualizar={(u) => p.setCantidad(a.id, u)}
       onQuitar={() => p.quitar(a.id)}
     />
+    {p.compartido && <CargoElOtro otros={p.compartido.otros} articuloId={a.id} />}
     {p.prospecto && <CeldasComparar a={a} />}
     </div>
   )
@@ -440,6 +442,8 @@ export function armarPedido(p: ReturnType<typeof usePedidoEnCurso>, rt: ReturnTy
     })),
     cond: condParaServidor(p.cond),
     observaciones: b.obs.trim() || null,
+    ...(b.condOriginal ? { cond_base: condParaServidor(b.condOriginal) } : {}),
+    ...(b.pedidoId && p.compartido ? { obs_base: b.obsOriginal ?? null } : {}),
     // Levantado desde un viaje del calendario: el servidor lo sube a ese viaje (solo pedidos nuevos)
     ...(!b.pedidoId && b.viaje ? { viaje_id: b.viaje.id } : {}),
     // Vigencia de los precios que el vendedor tuvo a la vista (MOBILE.md → Vendedor → precios)
@@ -534,12 +538,13 @@ export function Carrito() {
               )
             })()}
             <div className="flex items-center justify-between text-lg">
-              <span className="text-gray-500">Total ({p.totalItems} ítems)</span>
+              <span className="text-gray-500">{p.compartido ? "Lo tuyo" : "Total"} ({p.totalItems} ítems)</span>
               <span className="text-right">
                 <span className="block text-2xl font-bold text-gray-900">{formatCurrency(p.totalFinal)}</span>
                 {p.contado.descuento > 0.005 && <span className="block text-xs text-gray-500">{formatCurrency(p.total)} − 10 % contado {formatCurrency(p.contado.descuento)}</span>}
               </span>
             </div>
+            {p.compartido && <TotalesCompartidos c={p.compartido} mio={p.totalFinal} factor={p.total > 0 ? p.totalFinal / p.total : 1} />}
             {vencidos && <p className="text-xs font-bold text-red-700">Precios sin actualizar hace más de 24 hs: el total es orientativo. El pedido se factura al precio del sistema cuando ingrese.</p>}
             {sinPrecio.length > 0 && <p className="text-sm font-medium text-red-600">Hay {sinPrecio.length} artículo(s) sin precio en este equipo: quitalos para poder confirmar.</p>}
             {noGuardo && <p role="alert" className="rounded-xl bg-red-50 p-2 text-sm font-bold text-red-700">El teléfono no pudo guardar la confirmación. El pedido sigue en el carrito: fijate si hay lugar en el teléfono y volvé a confirmar.</p>}
@@ -558,9 +563,13 @@ export function Carrito() {
     >
       <p className="bg-slate-800 px-4 py-1 text-xs text-slate-200">{p.cliente.nombre}{p.borrador?.numeroPedido ? ` · Pedido Nº ${p.borrador.numeroPedido}` : ""}</p>
       <div className="mx-auto w-full max-w-2xl space-y-4 p-4">
+        {p.compartido && <Compartido con={p.compartido.con} />}
         <AvisoVivo />
+        {p.compartido?.confirmo && !p.borrador?.vivo?.aviso && (
+          <p className="rounded-xl border-2 border-lavanda-200 bg-lavanda-50 p-3 text-sm font-bold text-lavanda-700">{p.compartido.confirmo} ya confirmó su parte{p.compartido.numero ? ` (pedido Nº ${p.compartido.numero})` : ""}. Lo que cargues se suma al mismo pedido cuando toques Confirmar.</p>
+        )}
         {p.lineas.length > 0 && <EstadoSubida />}
-        {p.lineas.length === 0 && <Vacio icono="🛒">{yaSubio ? `El carrito quedó vacío. La oficina sigue viendo el pedido${p.borrador?.vivo?.numero ? ` Nº ${p.borrador.vivo.numero}` : ""} como estaba: si no va, tocá Descartar.` : "El pedido no tiene artículos."}</Vacio>}
+        {p.lineas.length === 0 && <Vacio icono="🛒">{p.compartido && p.compartido.otros.length > 0 ? `Todavía no cargaste nada vos.${yaSubio ? " Si habías subido algo y no va, tocá Descartar: se saca solo lo tuyo." : ""}` : yaSubio ? `El carrito quedó vacío. La oficina sigue viendo el pedido${p.borrador?.vivo?.numero ? ` Nº ${p.borrador.vivo.numero}` : ""} como estaba: si no va, tocá Descartar.` : "El pedido no tiene artículos."}</Vacio>}
         {/* Juan 09/12/2026: el listado se ve como el pedido (foto, sku, marca), sin categorías */}
         <div className="space-y-1.5">
           {p.lineas.map((i) => {
@@ -581,6 +590,8 @@ export function Carrito() {
             )
           })}
         </div>
+
+        {p.compartido && p.compartido.otros.length > 0 && <LoDelOtro c={p.compartido} />}
 
         {/* Levantado desde un viaje del calendario (03/11/2026): sale con ese viaje */}
         {p.borrador?.viaje && !p.borrador.pedidoId && (
@@ -641,7 +652,7 @@ export function Carrito() {
         peligro
         onConfirmar={() => { void p.descartar().then(() => volver(2)) }}
       >
-        {p.borrador?.pedidoId ? "El pedido queda como estaba en el sistema." : `Se borran los ${p.totalItems} ítems cargados para ${p.cliente.nombre}${yaSubio && p.borrador && esEnVivo(p.borrador) && !detenido(p.borrador.vivo) ? " y el pedido que la oficina ya estaba viendo" : ""}.${p.borrador && detenido(p.borrador.vivo) && !pedidoPerdido(p.borrador.vivo) ? " El pedido de la oficina NO se borra porque ya lo tomaron: si no va, avisales." : ""} Lo podés recuperar durante ${DIAS_DESCARTADOS} días en Mis pedidos → Descartados.`}
+        {p.borrador?.pedidoId ? "El pedido queda como estaba en el sistema." : p.compartido ? `Se sacan SOLO los ${p.totalItems} ítems que cargaste vos para ${p.cliente.nombre}. Lo de ${p.compartido.con} no se toca.${pedidoPerdido(p.borrador?.vivo) && yaSubio ? " Lo que ya había entrado en el pedido queda ahí: si no va, avisale a la oficina." : ""} Lo podés recuperar durante ${DIAS_DESCARTADOS} días en Mis pedidos → Descartados.` : `Se borran los ${p.totalItems} ítems cargados para ${p.cliente.nombre}${yaSubio && p.borrador && esEnVivo(p.borrador) && !detenido(p.borrador.vivo) ? " y el pedido que la oficina ya estaba viendo" : ""}.${p.borrador && detenido(p.borrador.vivo) && !pedidoPerdido(p.borrador.vivo) ? " El pedido de la oficina NO se borra porque ya lo tomaron: si no va, avisales." : ""} Lo podés recuperar durante ${DIAS_DESCARTADOS} días en Mis pedidos → Descartados.`}
       </HojaConfirmar>
     </Pantalla>
   )

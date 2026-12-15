@@ -27,7 +27,7 @@ import type { OpPedido, PedidoVendedor } from "../../../apps/vendedor/src/datase
 // ─── Base en memoria ─────────────────────────────────────────────────────────
 
 const base = vi.hoisted(() => {
-  const S = { t: {} as Record<string, any[]>, n: 0, verificaciones: 0, viajes: [] as string[], antesDe: null as null | ((que: string) => void) }
+  const S = { t: {} as Record<string, any[]>, n: 0, verificaciones: 0, viajes: [] as string[], turno: null as null | string, sinTurno: false, antesDe: null as null | ((que: string) => void) }
   // antesDe("renglon"): corta el servidor en el medio de los renglones; "confirmar": justo antes del cambio de estado
   const uuid = () => { S.n++; return `00000000-0000-4000-8000-${String(S.n).padStart(12, "0")}` }
   const tabla = (n: string) => (S.t[n] ??= [])
@@ -35,12 +35,15 @@ const base = vi.hoisted(() => {
   function from(nombre: string) {
     const filtros: Array<(f: any) => boolean> = []
     let cambio: any = null, borrar = false, contar = false, uno = false, tope = Infinity
+    let orden: null | { c: string; desc: boolean } = null
     const valor = (f: any, c: string) => (c.includes("->>") ? f[c.split("->>")[0]!]?.[c.split("->>")[1]!] : f[c]) ?? null
     const q: any = {
       select(_c?: string, o?: any) { contar = !!o?.count; return q },
       eq(c: string, v: any) { filtros.push((f) => valor(f, c) === v); return q },
       neq(c: string, v: any) { filtros.push((f) => valor(f, c) !== v); return q },
       is(c: string, v: any) { filtros.push((f) => valor(f, c) === v); return q },
+      order(c: string, o?: any) { orden = { c, desc: o?.ascending === false }; return q },
+      upsert(v: any, o: any) { const f = tabla(nombre).find((x) => x[o.onConflict] === v[o.onConflict]); if (f) Object.assign(f, v); else tabla(nombre).push({ confirmado_at: null, ...v }); filtros.push((x) => x[o.onConflict] === v[o.onConflict]); return q },
       in(c: string, v: any[]) { filtros.push((f) => v.includes(valor(f, c))); return q },
       limit(x: number) { tope = x; return q },
       update(v: any) { cambio = v; return q },
@@ -53,13 +56,25 @@ const base = vi.hoisted(() => {
         if (cambio) for (const f of filas) Object.assign(f, cambio)
         if (borrar) S.t[nombre] = tabla(nombre).filter((f) => !filas.includes(f))
         if (nombre === "pedidos_detalle") filas = filas.map((f) => ({ ...f, articulos: tabla("articulos").find((a) => a.id === f.articulo_id) ?? null }))
+        if (orden) filas = [...filas].sort((a, b) => String(a[orden!.c]).localeCompare(String(b[orden!.c])) * (orden!.desc ? -1 : 1))
         filas = filas.slice(0, tope).map((f) => ({ ...f }))
         return Promise.resolve(contar ? { count: filas.length, error: null } : { data: uno ? filas[0] ?? null : filas, error: null }).then(ok, mal)
       },
     }
     return q
   }
-  return { S, uuid, tabla, cliente: { from } }
+  // Las RPC de 20261215b_dos_vendedores.sql: el turno para crear el pedido compartido
+  const rpc = async (fn: string, a: any) => {
+    if (fn === "pedido_compartido_turno") {
+      S.antesDe?.("turno")
+      if (S.sinTurno || (S.turno && S.turno !== a.p_local)) return { data: false, error: null }
+      S.turno = a.p_local
+      return { data: true, error: null }
+    }
+    if (S.turno === a.p_local) S.turno = null
+    return { data: null, error: null }
+  }
+  return { S, uuid, tabla, cliente: { from, rpc } }
 })
 const { S, uuid, tabla } = base
 
@@ -72,10 +87,22 @@ vi.mock("@/lib/actions/pedidos", async () => {
   const ped = (id: string) => tabla("pedidos").find((p) => p.id === id)
   const art = (id: string) => tabla("articulos").find((a) => a.id === id)
   const total = (id: string) => { ped(id).total = tabla("pedidos_detalle").filter((d) => d.pedido_id === id && !d.es_bonificado).reduce((s, d) => s + d.cantidad * art(d.articulo_id).precio, 0); return ped(id).total }
+  const compartido = (cliente: string) => { const c = tabla("clientes").find((x) => x.id === cliente); return { vendedor_id: c?.vendedor_id ?? "vend", vendedor2_id: c?.vendedor2_id ?? null, vendedores_ids: [c?.vendedor_id ?? "vend", c?.vendedor2_id].filter(Boolean) } }
+  const yo = () => capturaActual()?.vendedorId ?? null
+  /** pedido_renglon_parte: cambia SOLO lo de este vendedor; devuelve la cantidad entera */
+  const parte = (d: string, cantidad: number) => {
+    const f = tabla("pedidos_detalle").find((x) => x.id === d)
+    const p = { ...(f.vendedores ?? (f.cantidad > 0 ? { [ped(f.pedido_id).vendedor_id]: f.cantidad } : {})), [yo()]: cantidad }
+    f.vendedores = Object.fromEntries(Object.entries(p).filter(([, n]) => Number(n) > 0))
+    f.cantidad = Object.values(f.vendedores as Record<string, number>).reduce((s, n) => s + n, 0)
+    return f.cantidad
+  }
+  /** Regla de exigirCargaDesdeLaApp: tocar un pedido de dos vendedores sin captura es un error nuestro */
+  const exigirApp = (id: string) => { if (!yo() && ped(id)?.vendedor2_id && !capturaActual()?.localId) throw new ErrorReglaPedido("cargá desde la app") }
   const renglon = (pedido_id: string, articulo_id: string, cantidad: number) => {
     if (!(art(articulo_id)?.precio > 0)) throw new ErrorReglaPedido("sin precio")
     S.antesDe?.("renglon")
-    tabla("pedidos_detalle").push({ id: uuid(), pedido_id, articulo_id, cantidad, es_bonificado: false, bonif_merc_origen: null })
+    tabla("pedidos_detalle").push({ id: uuid(), pedido_id, articulo_id, cantidad, es_bonificado: false, bonif_merc_origen: null, ...(yo() ? { vendedores: { [yo()]: cantidad } } : {}) })
   }
   const editable = (id: string) => { if (!esPedidoEditable(ped(id)?.estado)) throw new Error("no editable") }
   return {
@@ -83,19 +110,24 @@ vi.mock("@/lib/actions/pedidos", async () => {
       const cap = capturaActual(d.cliente_id)
       if (cap?.localId && tabla("pedidos").some((p) => p.movil_local_id === cap.localId)) throw Object.assign(new Error("duplicate key"), { code: "23505" })
       for (const i of d.items) if (!(art(i.producto_id)?.precio > 0)) throw new ErrorReglaPedido(MSG_SIN_LISTA)
-      const p = { id: uuid(), numero_pedido: `00${2000 + tabla("pedidos").length}`, cliente_id: d.cliente_id, vendedor_id: "vend", movil_local_id: cap?.localId ?? null, estado: d.estado_inicial, observaciones: d.observaciones ?? null, eliminado_at: null, metodo_facturacion_pedido: d.metodo_facturacion_pedido ?? null, fecha: cap?.fecha, creado_con: d }
+      const p = { id: uuid(), numero_pedido: `00${2000 + tabla("pedidos").length}`, cliente_id: d.cliente_id, ...compartido(d.cliente_id), created_at: String(S.n).padStart(9, "0"), movil_local_id: cap?.localId ?? null, estado: d.estado_inicial, observaciones: d.observaciones ?? null, eliminado_at: null, metodo_facturacion_pedido: d.metodo_facturacion_pedido ?? null, fecha: cap?.fecha, creado_con: d }
       tabla("pedidos").push(p)
       S.antesDe?.("renglones")
       for (const i of d.items) renglon(p.id, i.producto_id, i.cantidad)
       total(p.id)
       return p
     },
-    async agregarItemPedido(id: string, a: string, c: number) { editable(id); renglon(id, a, c); total(id) },
-    async actualizarCantidadItem(d: string, id: string, c: number, o: any = {}) { editable(id); tabla("pedidos_detalle").find((x) => x.id === d).cantidad = c; if (o.deVendedor) await avisarCambioDeCantidad(base.cliente, d); total(id) },
-    async eliminarItemPedido(d: string, id: string, o: any = {}) { editable(id); if (!o.deVendedor || !(await dejarParaDevolver(base.cliente, d))) { const t = tabla("pedidos_detalle"); t.splice(t.findIndex((x) => x.id === d), 1) } total(id) },
+    async agregarItemPedido(id: string, a: string, c: number) {
+      editable(id)
+      const fila = yo() && tabla("pedidos_detalle").find((x) => x.pedido_id === id && x.articulo_id === a && !x.es_bonificado && x.cantidad > 0)
+      if (fila) { S.antesDe?.("renglon"); parte(fila.id, c) } else { exigirApp(id); renglon(id, a, c) }
+      total(id)
+    },
+    async actualizarCantidadItem(d: string, id: string, c: number, o: any = {}) { editable(id); if (yo()) parte(d, c); else { exigirApp(id); tabla("pedidos_detalle").find((x) => x.id === d).cantidad = c } if (o.deVendedor) await avisarCambioDeCantidad(base.cliente, d); total(id) },
+    async eliminarItemPedido(d: string, id: string, o: any = {}) { editable(id); if (yo()) { if (parte(d, 0) > 0) return void total(id) } else exigirApp(id); if (!o.deVendedor || !(await dejarParaDevolver(base.cliente, d))) { const t = tabla("pedidos_detalle"); t.splice(t.findIndex((x) => x.id === d), 1) } total(id) },
     async agregarItemBonificado() {},
     async guardarCondicionesPedido(id: string, c: any) { ped(id).condiciones = c },
-    async aplicarCondicionesPedidoVendedor(id: string, c: any) { editable(id); ped(id).metodo_facturacion_pedido = c.metodo_facturacion_pedido; ped(id).bonif_pedido = c.bonif_pedido; ped(id).veces_cond = (ped(id).veces_cond ?? 0) + 1 },
+    async aplicarCondicionesPedidoVendedor(id: string, c: any) { editable(id); exigirApp(id); for (const k of ["metodo_facturacion_pedido", "lista_precio_pedido_id", "bonif_pedido"]) if (k in c) ped(id)[k] = k === "bonif_pedido" && ped(id).vendedor2_id ? { ...ped(id)[k], ...c[k] } : c[k]; ped(id).veces_cond = (ped(id).veces_cond ?? 0) + 1 },
     async confirmarPedidoVendedor(id: string, o: any) {
       editable(id)
       const p = ped(id)
@@ -117,8 +149,13 @@ vi.mock("@/lib/mobile/precios-integridad", () => ({
   verificarPreciosCapturados: async () => { base.S.verificaciones++; return { ok: true } },
 }))
 vi.mock("@/lib/pedidos/condiciones-pedido", () => ({ leerFichaComercial: async () => ({ snapshot: { congelada: true }, condicionesProveedor: [], condicionesMarca: [] }) }))
+const VENDEDOR: Record<string, string> = { u1: "vend", u2: "vend2" }
+const NOMBRES = [{ id: "vend", nombre: "Fabián" }, { id: "vend2", nombre: "Daniel" }]
+/** Lo mismo que baja el dataset de pedidos para uno compartido (lib/mobile/sync/vendedor.ts) */
+const filaDePedido = vi.hoisted(() => ({ de: null as any }))
 vi.mock("@/lib/mobile/sync/vendedor", () => ({
-  vendedorIdsDe: async () => ["vend"], cargarClientesVendedor: async () => [], cargarCuentaCliente: async () => null, cargarPedidosVendedor: async () => [],
+  vendedorIdsDe: async (_s: any, uid: string) => [uid === "u2" ? "vend2" : "vend"], cargarClientesVendedor: async () => [], cargarCuentaCliente: async () => null,
+  cargarPedidosVendedor: async (_c: any, mios: string[], ids: string[]) => ids.map((id) => filaDePedido.de(id, mios)).filter(Boolean),
   cargarViajeVendedor: async () => null, filasBilleteraCaja: async () => [],
 }))
 vi.mock("@/lib/vendedor/viajes-reparto", () => ({ asignarPedidoAlViaje: async (_s: any, _a: any, _v: any, pedidoId: string, viajeId: string) => { base.S.viajes.push(`${pedidoId}:${viajeId}`); return { ok: true } } }))
@@ -131,7 +168,7 @@ vi.mock("@/lib/mobile/outbox/rutas", async () => {
     llamarRuta: async (_h: any, _c: any, o: any) => {
       if (o.ruta === "/api/vendedor/clientes") {
         if (base.tabla("clientes").some((c) => c.cuit && c.cuit === o.body.cuit)) throw new RechazoNegocio("Ya existe un cliente con ese CUIT")
-        base.tabla("clientes").push({ id: o.body.id, nombre: o.body.nombre, cuit: o.body.cuit, activo: true, vendedor_id: "vend" })
+        base.tabla("clientes").push({ id: o.body.id, nombre: o.body.nombre, cuit: o.body.cuit, activo: true, vendedor_id: "vend", vendedor2_id: null, vendedores_ids: ["vend"] })
       }
       return {}
     },
@@ -147,6 +184,17 @@ vi.mock("@/app/api/viajante/devolucion/route", () => ({ POST: null }))
 
 // importActual: el tsc de mobile/ no tiene los tipos del ERP (Next, Supabase); esos archivos los chequea el del repo
 const { HANDLERS_VENDEDOR } = await vi.importActual<any>("../../../../lib/mobile/outbox/vendedor")
+const { vistaCompartida, seSuma, quienSoy, condTocada, fusionarObs } = await vi.importActual<any>("../../../../lib/pedidos/carrito-vivo")
+const { esPedidoEditable } = await vi.importActual<any>("../../../../lib/pedidos/estados")
+const { esDescartadoPorVendedor } = await vi.importActual<any>("../../../../lib/deposito/en-venta")
+filaDePedido.de = (id: string, mios: string[]) => {
+  const p = base.tabla("pedidos").find((x) => x.id === id)
+  const soy = p && !p.eliminado_at ? quienSoy(mios, p) : null
+  if (!soy) return null // uno solo: como antes, sin réplica en estas pruebas
+  const detalle = base.tabla("pedidos_detalle").filter((d) => d.pedido_id === id).map((d) => ({ ...d, precio_final: 100, articulos: base.tabla("articulos").find((a) => a.id === d.articulo_id) }))
+  const equipos = base.tabla("pedidos_equipos")
+  return { id, pedido: vistaCompartida({ ...p, pedidos_detalle: detalle, vendedores: NOMBRES, total: p.total }, soy, equipos, { seSuma: seSuma(p, equipos, soy.yo, esPedidoEditable, esDescartadoPorVendedor) }) }
+}
 
 // ─── Equipo + servidor ───────────────────────────────────────────────────────
 
@@ -157,7 +205,7 @@ const item = (n: number, cantidad: number) => ({ articuloId: A(n), cantidad, art
 
 /** Igual que app/api/mobile/outbox/route.ts: idempotencia por clave, rechazo 422, transitorio 503. */
 const claves = new Map<string, { status: number; body: any }>()
-async function servidor(m: any): Promise<{ status: number; body: any }> {
+async function servidor(m: any, uid = "u1"): Promise<{ status: number; body: any }> {
   const previa = claves.get(m.idempotency_key)
   if (previa) return previa
   const h = HANDLERS_VENDEDOR.find((x: any) => x.tipo === m.tipo)!
@@ -165,7 +213,7 @@ async function servidor(m: any): Promise<{ status: number; body: any }> {
   if (invalida) return { status: 422, body: { estado: "rechazado", error: invalida } }
   let r: { status: number; body: any }
   try {
-    const ctx = { request: null, supabase: base.cliente, admin: base.cliente, sesion: { user: { id: "u1" }, roles: ["vendedor"] } } as any
+    const ctx = { request: null, supabase: base.cliente, admin: base.cliente, sesion: { user: { id: uid }, roles: ["vendedor"] } } as any
     r = { status: 200, body: { estado: "aplicado", resultado: await h.aplicar(ctx, m) } }
   } catch (e: any) {
     if (e?.constructor?.name !== "RechazoNegocio") return { status: 503, body: { error: e.message } }
@@ -188,7 +236,6 @@ class Equipo {
   caja = new CajaFalsa()
   respaldo!: Respaldo
   guardados!: AlmacenGuardados
-  uid = "u1"
   replica = new Map<string, any>()
   /** Qué le pasa a cada envío; undefined = normal */
   corte: null | ((n: number, body: any) => "red" | "pierde" | { status: number; body: any } | undefined) = null
@@ -199,8 +246,8 @@ class Equipo {
   outbox!: Outbox
   almacen!: AlmacenBorradores
   vivo!: PedidoEnVivo
-  private constructor(public db: Db) {}
-  static async nuevo() { const e = new Equipo(await dbNueva()); await e.abrirApp(); return e }
+  private constructor(public db: Db, public uid = "u1") {}
+  static async nuevo(uid = "u1") { const e = new Equipo(await dbNueva(), uid); await e.abrirApp(); return e }
   /** Abrir (o volver a abrir) la app sobre la misma base del equipo. */
   async abrirApp() {
     let envios = 0
@@ -209,7 +256,7 @@ class Equipo {
       const c = this.corte?.(++envios, body)
       if (c === "red") return "red"
       if (c && c !== "pierde") return c
-      const r = await servidor(body)
+      const r = await servidor(body, this.uid)
       if (c === "pierde") return "red"
       return this.pierdeRespuesta ? "red" : r
     }) as any)
@@ -231,21 +278,21 @@ class Equipo {
     this.vivo = new PedidoEnVivo(rt, this.almacen, this.guardados, 1e9, () => "2026-12-15T11:00:00Z")
     this.vivo.iniciar()
   }
-  get b() { return this.almacen.de("u1", CLIENTE)! }
-  cambiar(fn: (b: Borrador) => Borrador, cliente = CLIENTE) { return this.almacen.guardar("u1", fn(this.almacen.de("u1", cliente) ?? nuevoBorrador(cliente, "Don José"))) }
+  get b() { return this.almacen.de(this.uid, CLIENTE)! }
+  cambiar(fn: (b: Borrador) => Borrador, cliente = CLIENTE) { return this.almacen.guardar(this.uid, fn(this.almacen.de(this.uid, cliente) ?? nuevoBorrador(cliente, "Don José"))) }
   /** La base del WebView desaparece (dañada, borrada por Android). Los archivos de la app quedan. */
   async perderBase() { await this.respaldo.asentado(); this.db = await dbNueva(); await this.abrirApp() }
   /** Pasó el ratito de agrupado: planea y manda lo que haya. */
   async pasarUnRato() { await this.vivo.subirTodo(); await this.outbox.enviar({ forzar: true }); await this.vivo.subirTodo(); await this.outbox.enviar({ forzar: true }) }
   pendientes() { return this.outbox.noEnviados() }
   async confirmar(cliente = CLIENTE) {
-    const b = this.almacen.de("u1", cliente)!
+    const b = this.almacen.de(this.uid, cliente)!
     const payload: OpPedido = {
       acepta_parcial: true,
       local_id: b.localId, pedido_id: null, cliente_id: cliente, items: b.items.map((i) => ({ articulo_id: i.articuloId, cantidad: i.cantidad, precio: 100, detalle_id: i.detalleId ?? null, descripcion: i.art.descripcion })),
       cond: condParaServidor(b.cond), observaciones: b.obs || null, precios_al: null, ...(b.viaje ? { viaje_id: b.viaje.id } : {}), vista: { cliente_nombre: "Don José", total: 1 },
     }
-    await this.vivo.confirmar("u1", cliente, { tipo: "pedido.crear", payload, etiqueta: "Pedido" })
+    await this.vivo.confirmar(this.uid, cliente, { tipo: "pedido.crear", payload, etiqueta: "Pedido" })
   }
 }
 
@@ -259,8 +306,9 @@ const oficina = {
 
 let e: Equipo
 beforeEach(async () => {
-  S.t = {}; S.n = 0; S.verificaciones = 0; S.viajes = []; S.antesDe = null; claves.clear()
-  tabla("clientes").push({ id: CLIENTE, nombre: "Don José", activo: true, vendedor_id: "vend" })
+  S.t = {}; S.n = 0; S.verificaciones = 0; S.viajes = []; S.antesDe = null; S.turno = null; S.sinTurno = false; claves.clear()
+  tabla("clientes").push({ id: CLIENTE, nombre: "Don José", activo: true, vendedor_id: "vend", vendedor2_id: null, vendedores_ids: ["vend"] })
+  tabla("vendedores").push(...NOMBRES)
   for (let n = 1; n <= 200; n++) tabla("articulos").push({ id: A(n), descripcion: `ART ${n}`, sku: String(n), precio: 100 })
   e = await Equipo.nuevo()
 })
@@ -942,8 +990,8 @@ describe("N.º 1 · cortes en cada paso del envío", () => {
 describe("N.º 1 · cualquier rechazo deja el pedido entero y se puede reintentar o editar", () => {
   const motivos: Array<[string, () => void, () => void]> = [
     ["cliente dado de baja", () => { tabla("clientes")[0].activo = false }, () => { tabla("clientes")[0].activo = true }],
-    ["cliente de otro vendedor", () => { tabla("clientes")[0].vendedor_id = "otro" }, () => { tabla("clientes")[0].vendedor_id = "vend" }],
-    ["el cliente no existe", () => { S.t.clientes = [] }, () => { tabla("clientes").push({ id: CLIENTE, nombre: "Don José", activo: true, vendedor_id: "vend" }) }],
+    ["cliente de otro vendedor", () => { tabla("clientes")[0].vendedores_ids = ["otro"] }, () => { tabla("clientes")[0].vendedores_ids = ["vend"] }],
+    ["el cliente no existe", () => { S.t.clientes = [] }, () => { tabla("clientes").push({ id: CLIENTE, nombre: "Don José", activo: true, vendedor_id: "vend", vendedores_ids: ["vend"] }) }],
     ["ningún artículo existe", () => { (S as any).arts = S.t.articulos; S.t.articulos = [] }, () => { S.t.articulos = (S as any).arts }],
   ]
   for (const [nombre, romper, arreglar] of motivos) {
@@ -1070,7 +1118,7 @@ describe("N.º 1 · cualquier rechazo deja el pedido entero y se puede reintenta
   })
 
   it("cliente nuevo con el alta rechazada: alta y pedido siguen; Editar abre los datos y se corrigen", async () => {
-    tabla("clientes").push({ id: uuid(), nombre: "Ya estaba", cuit: "20-12345678-6", vendedor_id: "vend" })
+    tabla("clientes").push({ id: uuid(), nombre: "Ya estaba", cuit: "20-12345678-6", vendedor_id: "vend", vendedores_ids: ["vend"] })
     await e.outbox.encolar({ tipo: "cliente.crear", payload: { id: OTRO, nombre: "Nuevo", cuit: "20-12345678-6", lista_precio_id: "neco", metodo_facturacion: "Factura" } })
     await cargar(e, OTRO)
     await e.confirmar(OTRO)
@@ -1091,7 +1139,7 @@ describe("N.º 1 · cualquier rechazo deja el pedido entero y se puede reintenta
   })
 
   it("alta rechazada y después aceptable: Reintentar el pedido reintenta también el alta, en orden", async () => {
-    tabla("clientes").push({ id: uuid(), nombre: "Ya estaba", cuit: "20-12345678-6", vendedor_id: "vend" })
+    tabla("clientes").push({ id: uuid(), nombre: "Ya estaba", cuit: "20-12345678-6", vendedor_id: "vend", vendedores_ids: ["vend"] })
     await e.outbox.encolar({ tipo: "cliente.crear", payload: { id: OTRO, nombre: "Nuevo", cuit: "20-12345678-6" } })
     await cargar(e, OTRO)
     await e.confirmar(OTRO)
@@ -1219,7 +1267,7 @@ describe("N.º 1 · el teléfono", () => {
     await e.db.put("kv", { localId: "55555555-5555-4555-8555-555555555555", clienteId: OTRO, clienteNombre: "Otro", pedidoId: null, numeroPedido: null, estadoPedido: null, items: [item(8, 4)], cond: { metodo: "", lista: "", bonif: null }, obs: "", actualizadoAt: "2026-12-14T12:00:00Z" }, `borrador:u1:${OTRO}`)
     await e.db.put("outbox", { key: uuid(), seq: 1, tipo: "pedido.crear", capturadoAt: "2026-12-14T12:00:00Z", estado: "pendiente", intentos: 3, proximoIntentoAt: 0, error: "Sin red", resultado: null, enviadoAt: null, etiqueta: "Pedido", usuarioId: "u1",
       payload: { local_id: local, pedido_id: null, cliente_id: CLIENTE, items: Object.entries(CARRITO).map(([n, c]) => ({ articulo_id: A(Number(n)), cantidad: c, precio: 100 })), cond: null, observaciones: null, precios_al: null, vista: { cliente_nombre: "Don José", total: 1 } } } as any)
-    tabla("clientes").push({ id: OTRO, nombre: "Otro", activo: true, vendedor_id: "vend" })
+    tabla("clientes").push({ id: OTRO, nombre: "Otro", activo: true, vendedor_id: "vend", vendedores_ids: ["vend"] })
     await e.abrirApp()
     await e.perderBase() // ya quedó con copia
     e.conSenal = true
@@ -1296,7 +1344,7 @@ describe("un día entero sin señal", () => {
   it("30 pedidos de 40 renglones: cortes, uno rechazado y app cerrada en el medio; cada uno entra una vez y entero", async () => {
     e.conSenal = false
     // El 7 es cliente nuevo con cobro; el 12 está dado de baja
-    for (let n = 1; n <= N; n++) if (n !== 7) tabla("clientes").push({ id: cli(n), nombre: `C${n}`, activo: n !== 12, vendedor_id: "vend" })
+    for (let n = 1; n <= N; n++) if (n !== 7) tabla("clientes").push({ id: cli(n), nombre: `C${n}`, activo: n !== 12, vendedor_id: "vend", vendedores_ids: ["vend"] })
     await e.outbox.encolar({ tipo: "cliente.crear", payload: { id: cli(7), nombre: "C7" } })
     for (let n = 1; n <= N; n++) {
       await e.cambiar((b) => Object.entries(deCliente(n)).reduce((x, [a, c]) => conArticulo(x, item(Number(a), c)), b), cli(n))
@@ -1334,7 +1382,7 @@ describe("un día entero sin señal", () => {
   })
 
   it("un cliente trabado (el servidor falla con él) no frena a los demás", async () => {
-    for (let n = 1; n <= 4; n++) { tabla("clientes").push({ id: cli(n), nombre: `C${n}`, activo: true, vendedor_id: "vend" }); await cargar(e, cli(n)); await e.confirmar(cli(n)) }
+    for (let n = 1; n <= 4; n++) { tabla("clientes").push({ id: cli(n), nombre: `C${n}`, activo: true, vendedor_id: "vend", vendedores_ids: ["vend"] }); await cargar(e, cli(n)); await e.confirmar(cli(n)) }
     e.corte = (_n, body) => (body.payload.cliente_id === cli(2) ? { status: 503, body: { error: "x" } } : undefined)
     await e.outbox.enviar({ forzar: true })
     expect([1, 2, 3, 4].map((n) => enElServidor(cli(n)).length)).toEqual([1, 0, 1, 1])
@@ -1343,7 +1391,7 @@ describe("un día entero sin señal", () => {
 
   it("textos del aviso y franja de avance", async () => {
     e.conSenal = false
-    for (let n = 1; n <= 3; n++) { tabla("clientes").push({ id: cli(n), nombre: `C${n}`, activo: n !== 2, vendedor_id: "vend" }); await cargar(e, cli(n)); await e.confirmar(cli(n)) }
+    for (let n = 1; n <= 3; n++) { tabla("clientes").push({ id: cli(n), nombre: `C${n}`, activo: n !== 2, vendedor_id: "vend", vendedores_ids: ["vend"] }); await cargar(e, cli(n)); await e.confirmar(cli(n)) }
     expect(avisoInternet(await e.pendientes())!.texto).toBe("Tocá para enviar 3 pedidos")
     await e.outbox.encolar({ tipo: "cobro.registrar", payload: { clientes: [{ cliente_id: cli(1) }] } })
     expect(avisoInternet(await e.pendientes())!.texto).toBe("Tocá para enviar 3 pedidos y 1 cobro")
@@ -1486,5 +1534,320 @@ describe("depósito prepara un pedido en venta", () => {
     await e.confirmar()
     await e.pasarUnRato()
     expect(pedidos()[0].estado).toBe("pendiente")
+  })
+})
+
+// ─── Dos vendedores, un pedido (Juan 15/12/2026, docs/DOS-VENDEDORES.md) ─────
+// Fabián (u1, "vend", el principal) y Daniel (u2, "vend2"), cada uno con su teléfono.
+
+describe("cliente de dos vendedores", () => {
+  let f: Equipo, d: Equipo
+  /** Lo que tiene guardado ese teléfono: el carrito o, si ya confirmó, la cola */
+  const enElTelefono = async (q: Equipo) => Object.fromEntries(q.b ? q.b.items.map((i) => [Number(i.articuloId.slice(-4)), i.cantidad]) : (await q.pendientes()).flatMap((o) => (o.payload as OpPedido).items ?? []).map((i) => [Number(i.articulo_id.slice(-4)), i.cantidad]))
+  const partes = (id = pedidos()[0]?.id) => Object.fromEntries(tabla("pedidos_detalle").filter((x) => x.pedido_id === id && x.cantidad > 0).map((x) => [Number(x.articulo_id.slice(-4)), x.vendedores ?? null]))
+  const vivos = () => pedidos().filter((p) => p.estado !== "eliminado")
+  /** Baja "Mis pedidos" en ese teléfono, como la sincronización */
+  const baja = (q: Equipo) => { q.replica.clear(); for (const p of pedidos()) { const fila = filaDePedido.de(p.id, [VENDEDOR[q.uid]!]); if (fila) q.replica.set(p.id, fila) } }
+  const carga = (q: Equipo, n: number, c: number) => q.cambiar((b) => conArticulo(b, item(n, c)))
+  const compartir = () => Object.assign(tabla("clientes")[0], { vendedor2_id: "vend2", vendedores_ids: ["vend", "vend2"] })
+  beforeEach(async () => { compartir(); f = e; d = await Equipo.nuevo("u2") })
+
+  it("los dos a la vez: un solo pedido, cada renglón con su dueño, y cada teléfono ve solo lo suyo", async () => {
+    await Promise.all([carga(f, 1, 3), carga(d, 2, 6)])
+    await Promise.all([f.pasarUnRato(), d.pasarUnRato()])
+    await Promise.all([f.pasarUnRato(), d.pasarUnRato()]) // el que no tenía el turno reintenta
+    expect(pedidos()).toHaveLength(1)
+    expect(partes()).toEqual({ 1: { vend: 3 }, 2: { vend2: 6 } })
+    expect(S.turno).toBeNull()
+    expect(f.b.vivo).toMatchObject({ compartido: true, servidor: { [A(1)]: 3 } })
+    expect(d.b.vivo).toMatchObject({ compartido: true, servidor: { [A(2)]: 6 } })
+    expect(situacion(f.b, await f.pendientes())).toBe("subido")
+    expect(situacion(d.b, await d.pendientes())).toBe("subido")
+    baja(f)
+    const v = f.replica.get(pedidos()[0].id).pedido
+    expect(v.pedidos_detalle.map((x: any) => [x.articulo_id, x.cantidad])).toEqual([[A(1), 3]])
+    expect(v.compartido).toMatchObject({ con: "Daniel", confirmo: null, se_suma: true, otros: [{ articulo_id: A(2), cantidad: 6, vendedor: "Daniel" }] })
+  })
+
+  it("el otro tiene el turno para crearlo: no se rechaza nada, queda en la cola y entra al soltarlo", async () => {
+    S.sinTurno = true
+    await carga(d, 2, 6)
+    await d.pasarUnRato()
+    expect(pedidos()).toHaveLength(0)
+    expect((await d.pendientes()).every((o) => o.estado !== "rechazado")).toBe(true)
+    expect(await enElTelefono(d)).toEqual({ 2: 6 })
+    S.sinTurno = false
+    await d.pasarUnRato()
+    expect(partes()).toEqual({ 2: { vend2: 6 } })
+  })
+
+  it("el otro lo crea mientras pido el turno: me sumo a ese", async () => {
+    await carga(f, 1, 3); await carga(d, 2, 6)
+    S.antesDe = (que) => { if (que === "turno") { S.antesDe = null; tabla("pedidos").push({ id: uuid(), numero_pedido: "009", cliente_id: CLIENTE, vendedor_id: "vend", vendedor2_id: "vend2", vendedores_ids: ["vend", "vend2"], movil_local_id: f.b.localId, estado: "en_venta", observaciones: null, eliminado_at: null, created_at: "1" }) } }
+    await d.pasarUnRato(); await f.pasarUnRato()
+    expect(pedidos()).toHaveLength(1)
+    expect(partes()).toEqual({ 1: { vend: 3 }, 2: { vend2: 6 } })
+  })
+
+  it("el mismo artículo por los dos: un renglón con las dos partes, y cada uno cambia y saca lo suyo", async () => {
+    await carga(f, 1, 3); await f.pasarUnRato()
+    await carga(d, 1, 6); await d.pasarUnRato()
+    expect(partes()).toEqual({ 1: { vend: 3, vend2: 6 } })
+    expect(renglones()).toEqual({ 1: 9 })
+    await f.cambiar((b) => conCantidad(b, A(1), 10)); await carga(f, 2, 1); await f.pasarUnRato()
+    expect(partes()).toEqual({ 1: { vend: 10, vend2: 6 }, 2: { vend: 1 } })
+    await f.cambiar((b) => sinArticulo(b, A(1))); await f.pasarUnRato()
+    expect(partes()).toEqual({ 1: { vend2: 6 }, 2: { vend: 1 } })
+    expect(d.b.items).toHaveLength(1)
+  })
+
+  for (const [primero, quien] of [["Fabián", 0], ["Daniel", 1]] as const) {
+    it("confirman los dos, primero " + primero + ": un pedido entero, sin sacar lo del otro ni contarlo como sacado", async () => {
+      const [a, b] = quien ? [d, f] : [f, d]
+      await carga(f, 1, 3); await f.pasarUnRato()
+      await carga(d, 2, 6); await carga(d, 1, 1); await d.pasarUnRato()
+      await a.confirmar(); await a.pasarUnRato()
+      expect(a.b).toBeNull()
+      expect(pedidos()[0].estado).toBe("pendiente")
+      expect(partes()).toEqual({ 1: { vend: 3, vend2: 1 }, 2: { vend2: 6 } })
+      // El segundo todavía estaba cargando: lo que faltaba entra al confirmar
+      await carga(b, 5, 2); await b.pasarUnRato()
+      expect(b.b.vivo!.aviso).toMatchObject({ codigo: "PEDIDO_TOMADO", mensaje: expect.stringContaining(primero + " ya confirmó") })
+      expect(await enElTelefono(b)).toEqual(quien ? { 1: 3, 5: 2 } : { 1: 1, 2: 6, 5: 2 })
+      await b.confirmar(); await b.pasarUnRato()
+      expect(b.b).toBeNull()
+      expect(await b.pendientes()).toHaveLength(0)
+      expect(vivos()).toHaveLength(1)
+      expect(partes()).toEqual({ 1: { vend: 3, vend2: 1 }, 2: { vend2: 6 }, 5: { [VENDEDOR[b.uid]!]: 2 } })
+      expect(tabla("pedidos_equipos").every((x) => x.confirmado_at)).toBe(true)
+      expect([...claves.values()].flatMap((r) => r.body.resultado?.sacados ?? [])).toEqual([])
+    })
+  }
+
+  it("uno sin señal, el otro confirma: al volver la señal lo suyo se suma al mismo pedido", async () => {
+    d.conSenal = false
+    await carga(d, 2, 6); await d.pasarUnRato()
+    await carga(f, 1, 3); await f.confirmar(); await f.pasarUnRato()
+    await d.confirmar()
+    expect(await enElTelefono(d)).toEqual({ 2: 6 })
+    d.conSenal = true
+    await d.pasarUnRato()
+    expect(vivos()).toHaveLength(1)
+    expect(pedidos()[0].estado).toBe("pendiente")
+    expect(partes()).toEqual({ 1: { vend: 3 }, 2: { vend2: 6 } })
+  })
+
+  it("los dos sin señal todo el día y vuelven a la vez: un solo pedido", async () => {
+    f.conSenal = d.conSenal = false
+    await carga(f, 1, 3); await carga(d, 2, 6); await f.confirmar(); await d.confirmar()
+    f.conSenal = d.conSenal = true
+    await Promise.all([f.pasarUnRato(), d.pasarUnRato()])
+    await Promise.all([f.pasarUnRato(), d.pasarUnRato()])
+    expect(vivos()).toHaveLength(1)
+    expect(partes()).toEqual({ 1: { vend: 3 }, 2: { vend2: 6 } })
+    expect(await f.pendientes()).toHaveLength(0)
+    expect(await d.pendientes()).toHaveLength(0)
+  })
+
+  it("descarta uno: se va solo lo suyo; si después descarta el otro, recién ahí se elimina", async () => {
+    await carga(f, 1, 3); await f.pasarUnRato()
+    await carga(d, 1, 6); await carga(d, 2, 1); await d.pasarUnRato()
+    await f.vivo.descartar("u1", CLIENTE); await f.pasarUnRato()
+    expect(pedidos()[0].estado).toBe("en_venta")
+    expect(partes()).toEqual({ 1: { vend2: 6 }, 2: { vend2: 1 } })
+    await carga(d, 3, 4); await d.pasarUnRato()
+    expect(partes()).toEqual({ 1: { vend2: 6 }, 2: { vend2: 1 }, 3: { vend2: 4 } })
+    // El que descartó puede volver a cargar: se suma otra vez al mismo
+    await f.cambiar(() => conArticulo(nuevoBorrador(CLIENTE, "Don José"), item(4, 1))); await f.pasarUnRato()
+    expect(pedidos()).toHaveLength(1)
+    expect(partes()[4]).toEqual({ vend: 1 })
+    await f.vivo.descartar("u1", CLIENTE); await f.pasarUnRato()
+    await d.vivo.descartar("u2", CLIENTE); await d.pasarUnRato()
+    expect(vivos()).toHaveLength(0)
+  })
+
+  it("descartar no borra lo que cargó la oficina", async () => {
+    await carga(d, 2, 6); await d.pasarUnRato()
+    oficina.agrega(7, 2)
+    await d.vivo.descartar("u2", CLIENTE); await d.pasarUnRato()
+    expect(pedidos()[0].estado).toBe("en_venta")
+    expect(renglones()).toEqual({ 7: 2 })
+  })
+
+  it("el otro ya confirmó y yo descarto: sale lo mío, el pedido sigue", async () => {
+    await carga(f, 1, 3); await f.pasarUnRato()
+    await carga(d, 2, 6); await d.pasarUnRato()
+    await f.confirmar(); await f.pasarUnRato()
+    baja(d); await d.vivo.subirTodo() // se entera por la sincronización
+    expect(d.b.vivo!.aviso?.codigo).toBe("PEDIDO_TOMADO")
+    await d.vivo.descartar("u2", CLIENTE); await d.pasarUnRato()
+    expect(pedidos()[0].estado).toBe("pendiente")
+    expect(partes()).toEqual({ 1: { vend: 3 } })
+  })
+
+  it("el otro descartó el pedido antes de que entrara lo mío: voy en uno nuevo, sin avisos", async () => {
+    await carga(f, 1, 3); await f.pasarUnRato()
+    await carga(d, 2, 6)
+    // Daniel llegó a sumarse pero el servidor se cortó antes de guardar sus renglones
+    S.antesDe = (q) => { if (q === "renglon") { S.antesDe = null; throw new Error("corte") } }
+    await d.outbox.enviar({ forzar: true }); await d.vivo.subirTodo(); await d.outbox.enviar({ forzar: true })
+    S.antesDe = null
+    await f.vivo.descartar("u1", CLIENTE); await f.pasarUnRato()
+    await d.pasarUnRato()
+    expect(vivos()).toHaveLength(1)
+    expect(partes(vivos()[0].id)).toEqual({ 2: { vend2: 6 } })
+    expect(d.b.vivo!.aviso).toBeFalsy()
+  })
+
+  it("el depósito ya lo cerró: lo que faltaba queda en el teléfono y se manda como pedido nuevo, sin repetir lo que entró", async () => {
+    await carga(f, 1, 3); await f.pasarUnRato()
+    await carga(d, 2, 6); await d.pasarUnRato()
+    await f.confirmar(); await f.pasarUnRato()
+    pedidos()[0].estado = "listo"
+    await d.cambiar((b) => conArticulo(conCantidad(b, A(2), 8), item(5, 2)))
+    await d.confirmar(); await d.pasarUnRato()
+    const op = (await d.pendientes())[0]!
+    expect(op).toMatchObject({ estado: "rechazado", resultado: { codigo: "PEDIDO_CERRADO" } })
+    expect((op.payload as OpPedido).items).toHaveLength(2)
+    await d.vivo.editar("u2", op)
+    expect(d.b.items.map((i) => [i.articuloId, i.cantidad])).toEqual([[A(2), 2], [A(5), 2]])
+    await d.confirmar(); await d.pasarUnRato()
+    expect(partes(pedidos()[0].id)).toEqual({ 1: { vend: 3 }, 2: { vend2: 6 } })
+    expect(pedidos()).toHaveLength(2)
+    expect(partes(pedidos()[1].id)).toEqual({ 2: { vend2: 2 }, 5: { vend2: 2 } })
+  })
+
+  it("después de confirmar, lo próximo que carga es otro pedido (y el otro sigue en el primero)", async () => {
+    await carga(f, 1, 3); await f.pasarUnRato()
+    await carga(d, 2, 6); await d.pasarUnRato()
+    await f.confirmar(); await f.pasarUnRato()
+    await carga(f, 9, 1); await f.pasarUnRato()
+    expect(pedidos()).toHaveLength(2)
+    expect(partes(pedidos()[1].id)).toEqual({ 9: { vend: 1 } })
+    await d.confirmar(); await d.pasarUnRato()
+    expect(partes(pedidos()[0].id)).toEqual({ 1: { vend: 3 }, 2: { vend2: 6 } })
+    expect(partes(pedidos()[1].id)).toEqual({ 9: { vend: 1 } })
+  })
+
+  it("reintentos: se pierden las respuestas de los dos en cada paso y nada se duplica ni se pisa", async () => {
+    f.pierdeRespuesta = d.pierdeRespuesta = true
+    await carga(f, 1, 3); await carga(d, 1, 5)
+    await f.pasarUnRato(); await d.pasarUnRato()
+    await carga(f, 2, 2); await f.confirmar(); await d.confirmar()
+    await f.pasarUnRato(); await d.pasarUnRato()
+    f.pierdeRespuesta = d.pierdeRespuesta = false
+    await f.abrirApp(); await d.abrirApp()
+    await d.pasarUnRato(); await f.pasarUnRato()
+    expect(vivos()).toHaveLength(1)
+    expect(partes()).toEqual({ 1: { vend: 3, vend2: 5 }, 2: { vend: 2 } })
+    expect((await f.pendientes()).length + (await d.pendientes()).length).toBe(0)
+  })
+
+  it("el servidor se corta en cada renglón: el pedido termina entero, uno solo", async () => {
+    let n = 0
+    S.antesDe = (q) => { if (q === "renglon" && ++n % 2) throw new Error("corte") }
+    await carga(f, 1, 1); await carga(f, 2, 2); await carga(d, 2, 3); await carga(d, 3, 4)
+    await f.confirmar(); await d.confirmar()
+    for (let i = 0; i < 12; i++) { await f.pasarUnRato(); await d.pasarUnRato() }
+    expect(vivos()).toHaveLength(1)
+    expect(partes()).toEqual({ 1: { vend: 1 }, 2: { vend: 2, vend2: 3 }, 3: { vend2: 4 } })
+    expect(S.turno).toBeNull()
+  })
+
+  it("condiciones y observación: cada uno aplica solo lo que cambió", async () => {
+    await carga(f, 1, 3); await f.cambiar((b) => ({ ...b, cond: { ...b.cond, metodo: "Final" }, obs: "dejar en portería" })); await f.pasarUnRato()
+    await carga(d, 2, 6); await d.pasarUnRato()
+    expect(pedidos()[0]).toMatchObject({ metodo_facturacion_pedido: "Final", observaciones: "dejar en portería" })
+    baja(d); await d.vivo.subirTodo()
+    expect(d.b).toMatchObject({ cond: { metodo: "Final" }, obs: "dejar en portería" }) // Daniel ve los mismos precios
+    expect(await d.pendientes()).toHaveLength(0)
+    await d.cambiar((b) => ({ ...b, obs: b.obs + " · llamar antes" })); await d.pasarUnRato()
+    await f.confirmar(); await f.pasarUnRato()
+    await d.confirmar(); await d.pasarUnRato()
+    expect(pedidos()[0]).toMatchObject({ metodo_facturacion_pedido: "Final", observaciones: "dejar en portería · llamar antes" })
+    expect(partes()).toEqual({ 1: { vend: 3 }, 2: { vend2: 6 } })
+  })
+
+  it("compartido desde antes: el pedido viejo del principal queda suyo y el otro se suma", async () => {
+    Object.assign(tabla("clientes")[0], { vendedor2_id: null, vendedores_ids: ["vend"] })
+    await carga(f, 1, 3); await f.pasarUnRato()
+    expect(partes()).toEqual({ 1: null })
+    compartir(); Object.assign(pedidos()[0], { vendedor2_id: "vend2", vendedores_ids: ["vend", "vend2"] })
+    await carga(d, 1, 2); await d.pasarUnRato()
+    expect(partes()).toEqual({ 1: { vend: 3, vend2: 2 } })
+    await carga(f, 4, 1); await f.confirmar(); await f.pasarUnRato()
+    expect(partes()).toEqual({ 1: { vend: 3, vend2: 2 }, 4: { vend: 1 } })
+  })
+
+  it("el pedido que armó la oficina (mail) no se mezcla con lo que carga el vendedor", async () => {
+    tabla("pedidos").push({ id: uuid(), numero_pedido: "001", cliente_id: CLIENTE, vendedor_id: "vend", vendedor2_id: "vend2", vendedores_ids: ["vend", "vend2"], movil_local_id: null, estado: "pendiente", observaciones: null, eliminado_at: null, created_at: "1" })
+    await carga(d, 2, 6); await d.pasarUnRato()
+    expect(pedidos()).toHaveLength(2)
+    expect(renglones(pedidos()[0].id)).toEqual({})
+  })
+
+  it("0.4.22 (manda el pedido entero, sin saber de partes): tampoco saca ni duplica lo del otro", async () => {
+    await carga(f, 1, 3); await f.pasarUnRato()
+    const local = uuid()
+    const viejo = (k: string, tipo: string, extra: any = {}) => servidor({ tipo, idempotency_key: k, device_id: "d2", app_version: "0.4.22", capturado_at: "2026-12-15T15:00:00Z", payload: { local_id: local, pedido_id: null, cliente_id: CLIENTE, items: [{ articulo_id: A(2), cantidad: 6, precio: 100 }], cond: { metodo_facturacion_pedido: null, lista_precio_pedido_id: null, bonif_pedido: null }, observaciones: null, precios_al: null, ...extra } }, "u2")
+    expect((await viejo("k1", "pedido.crear")).status).toBe(200)
+    expect((await viejo("k2", "pedido.crear")).status).toBe(200)
+    expect(pedidos()).toHaveLength(1)
+    expect(partes()).toEqual({ 1: { vend: 3 }, 2: { vend2: 6 } })
+    // Edita desde "Mis pedidos": lo que bajó es solo lo suyo
+    expect((await viejo("k3", "pedido.editar", { pedido_id: pedidos()[0].id, items: [{ articulo_id: A(5), cantidad: 1, precio: 100 }] })).status).toBe(200)
+    expect(partes()).toEqual({ 1: { vend: 3 }, 5: { vend2: 1 } })
+    expect((await servidor({ tipo: "pedido.eliminar", idempotency_key: "k4", device_id: "d2", app_version: "0.4.22", capturado_at: "2026-12-15T15:00:00Z", payload: { pedido_id: pedidos()[0].id } }, "u2")).status).toBe(200)
+    expect(pedidos()[0].estado).toBe("pendiente")
+    expect(partes()).toEqual({ 1: { vend: 3 } })
+    await f.confirmar(); await f.pasarUnRato()
+    expect(partes()).toEqual({ 1: { vend: 3 } })
+  })
+
+  it("un vendedor que no comparte el cliente no puede cargarle", async () => {
+    Object.assign(tabla("clientes")[0], { vendedor2_id: null, vendedores_ids: ["vend"] })
+    await carga(d, 2, 6); await d.confirmar(); await d.pasarUnRato()
+    expect(pedidos()).toHaveLength(0)
+    expect(await enElTelefono(d)).toEqual({ 2: 6 })
+  })
+
+  it("no se puede leer el cliente: se reintenta, nunca se rechaza el pedido", async () => {
+    const { from } = base.cliente
+    base.cliente.from = (t: string) => (t === "clientes" ? { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: new Error("timeout") }) }) }) } : from(t)) as any
+    await carga(d, 2, 6); await d.confirmar(); await d.pasarUnRato()
+    base.cliente.from = from
+    expect((await d.pendientes())[0]!.estado).not.toBe("rechazado")
+    await d.pasarUnRato()
+    expect(partes()).toEqual({ 2: { vend2: 6 } })
+  })
+})
+
+describe("cliente de un solo vendedor: nada cambia", () => {
+  it("no pide turno, no anota equipos ni partes, y la respuesta es la de siempre", async () => {
+    S.sinTurno = true
+    await e.cambiar((b) => conArticulo(b, item(1, 3))); await e.pasarUnRato()
+    await e.confirmar(); await e.pasarUnRato()
+    expect(pedidos()[0].estado).toBe("pendiente")
+    expect(tabla("pedidos_equipos")).toEqual([])
+    expect(tabla("pedidos_detalle")[0]).not.toHaveProperty("vendedores")
+    expect([...claves.values()].every((r) => !("compartido" in r.body.resultado))).toBe(true)
+  })
+})
+
+describe("qué cambió cada vendedor (puro)", () => {
+  it("condTocada: solo lo distinto a lo que conocía; sin base, lo que eligió", () => {
+    const base0 = { metodo_facturacion_pedido: "Final", lista_precio_pedido_id: null, bonif_pedido: { general: 5, viajante: 2 } }
+    expect(condTocada(base0, base0)).toEqual({})
+    expect(condTocada({ ...base0, metodo_facturacion_pedido: null }, base0)).toEqual({ metodo_facturacion_pedido: null })
+    expect(condTocada({ ...base0, bonif_pedido: { general: 5, viajante: 3 } }, base0)).toEqual({ bonif_pedido: { viajante: 3 } })
+    expect(condTocada({ metodo_facturacion_pedido: null, lista_precio_pedido_id: "neco", bonif_pedido: null }, null)).toEqual({ lista_precio_pedido_id: "neco" })
+  })
+  it("fusionarObs: nadie pisa la del otro", () => {
+    expect(fusionarObs("portería", "", "")).toBe("portería")
+    expect(fusionarObs("portería", "llamar", "")).toBe("portería · llamar")
+    expect(fusionarObs("portería · llamar", "llamar ya", "llamar")).toBe("portería · llamar ya")
+    expect(fusionarObs("portería · llamar", "", "llamar")).toBe("portería")
+    expect(fusionarObs("portería", "timbre", "portería")).toBe("timbre")
+    expect(fusionarObs(null, "llamar", null)).toBe("llamar")
   })
 })

@@ -52,6 +52,8 @@ export interface EstadoVivo {
   vista?: string | null
   /** Salió un guardado y no se sabe si llegó: puede haber un "en_venta" aunque pedidoId sea null */
   incierto?: boolean
+  /** Pedido de dos vendedores: `servidor` es solo lo mío; descartar saca solo lo mío */
+  compartido?: boolean
 }
 
 export const VIVO_VACIO: EstadoVivo = {
@@ -66,6 +68,9 @@ export interface OpVivo {
   cond: CondServidor
   cond_cambio: boolean
   observaciones?: string | null
+  /** Lo que el servidor tenía de este equipo: en un pedido compartido aplica solo la diferencia */
+  cond_base?: CondServidor | null
+  obs_base?: string | null
   precios_al: string | null
 }
 
@@ -74,6 +79,7 @@ export interface ResultadoVivo {
   numero_pedido: string | null
   renglones: Array<{ detalle_id: string; articulo_id: string; cantidad: number; descripcion: string | null; sku: string | null; unidades_por_bulto: number | null; imagen_url: string | null }>
   sin_cotizar?: string[]
+  compartido?: boolean
 }
 
 export const TIPO_VIVO = "pedido.en_vivo"
@@ -175,8 +181,8 @@ export function planear(b: Borrador, opsCola: ItemOutbox[], preciosAl: string | 
   if (!cambios.length && !condCambio && obs === obsAntes) return pisar ? { accion: "retirar", key: pisar.key } : { accion: "al_dia", cerrar: !antes.length }
   const payload: OpVivo = {
     local_id: b.localId, pedido_id: v.pedidoId, cliente_id: b.clienteId, cambios,
-    cond: condConBajas(condAhora, [v.cond, ...conds]), cond_cambio: condCambio,
-    ...(obs !== obsAntes ? { observaciones: obs || null } : {}),
+    cond: condConBajas(condAhora, [v.cond, ...conds]), cond_cambio: condCambio, cond_base: condAntes,
+    ...(obs !== obsAntes ? { observaciones: obs || null, obs_base: obsAntes || null } : {}),
     precios_al: preciosAl,
   }
   return pisar ? { accion: "reemplazar", key: pisar.key, payload } : { accion: "encolar", payload }
@@ -220,7 +226,7 @@ export function conRespuesta(b: Borrador, op: OpVivo, r: ResultadoVivo, quedanOp
   const nuevo: Borrador = {
     ...b, items, numeroPedido: r.numero_pedido ?? b.numeroPedido,
     vivo: {
-      ...v, incierto: false, pedidoId, numero: r.numero_pedido ?? v.numero,
+      ...v, incierto: false, compartido: !!r.compartido, pedidoId, numero: r.numero_pedido ?? v.numero,
       servidor: Object.fromEntries([...real].map(([id, x]) => [id, x.cantidad])),
       // Sin pedido creado (todo sin cotizar) el servidor no guardó condiciones ni observaciones
       cond: pedidoId ? op.cond : null,
@@ -258,11 +264,45 @@ export function novedadDeOficina(b: Borrador, opsCola: ItemOutbox[], enReplica: 
 export const pedirEstado = (b: Borrador, preciosAl: string | null): OpVivo =>
   ({ local_id: b.localId, pedido_id: b.vivo!.pedidoId, cliente_id: b.clienteId, cambios: [], cond: b.vivo!.cond ?? condParaServidor(b.cond), cond_cambio: false, precios_al: preciosAl })
 
+/** Lo que manda el servidor al rechazar algo de un pedido compartido. */
+export interface DatosRechazo { compartido?: boolean; pedido_id?: string; numero_pedido?: string | null; renglones?: Array<{ articulo_id: string; cantidad: number }> }
+
 /** Un guardado fue rechazado. El carrito no se toca nunca; si el pedido ya no está en venta, se deja de subir. */
-export function conRechazo(b: Borrador, codigo: string | undefined, mensaje: string): Borrador {
+export function conRechazo(b: Borrador, codigo: string | undefined, mensaje: string, datos?: DatosRechazo | null): Borrador {
   const v = b.vivo ?? VIVO_VACIO
   const c = DETIENEN.has(codigo as CodigoAviso) ? (codigo as CodigoAviso) : "ERROR"
-  return { ...b, vivo: { ...v, firmaCerrada: v.firma, aviso: { codigo: c, mensaje } } }
+  // Compartido: se puede enterar recién acá de que el otro ya tenía un pedido
+  const sabe = datos?.compartido && datos.pedido_id
+    ? { compartido: true, pedidoId: datos.pedido_id, numero: datos.numero_pedido ?? v.numero, servidor: Object.fromEntries((datos.renglones ?? []).map((r) => [r.articulo_id, r.cantidad])) }
+    : {}
+  return { ...b, ...("numero" in sabe ? { numeroPedido: sabe.numero ?? b.numeroPedido } : {}), vivo: { ...v, ...sabe, firmaCerrada: v.firma, aviso: { codigo: c, mensaje } } }
+}
+
+/**
+ * El pedido compartido cambió del lado del otro: si ya lo confirmó se avisa, y las condiciones y
+ * la observación que este vendedor NO tocó se ponen como están en el pedido (mismos precios los
+ * dos). null = nada que cambiar.
+ */
+export function conCompartido(b: Borrador, ped: { estado: string; numero_pedido: string | null; confirmo: string | null; cond: Pick<Borrador["cond"], "metodo" | "lista" | "bonif" | "segs">; obs: string }, quedanOps: boolean): Borrador | null {
+  const v = b.vivo
+  if (!v?.pedidoId || !esEnVivo(b) || detenido(v)) return null
+  if (ped.estado !== "en_venta") {
+    if (!ped.confirmo) return null
+    return conRechazo(b, "PEDIDO_TOMADO", `${ped.confirmo} ya confirmó el pedido${ped.numero_pedido ? ` Nº ${ped.numero_pedido}` : ""}. Tocá Confirmar vos también: lo que te falte subir se suma.`)
+  }
+  if (quedanOps) return null
+  let cond = b.cond
+  if (v.cond && mismaCond(condParaServidor(b.cond), v.cond)) {
+    const { segs: _s, ...resto } = b.cond
+    const del = { ...resto, ...ped.cond }
+    if (!mismaCond(condParaServidor(del), v.cond)) cond = del
+  }
+  const obs = b.obs.trim() === v.obs ? ped.obs : b.obs
+  if (cond === b.cond && obs.trim() === b.obs.trim()) return null
+  const n = { ...b, cond, obs }
+  // Sigue "subido" si lo estaba: esto ya es lo que tiene el servidor
+  const estabaAlDia = v.firmaCerrada === firmaDe(b)
+  return { ...n, vivo: { ...v, cond: condParaServidor(cond), obs: obs.trim(), ...(estabaAlDia ? { firma: firmaDe(n), firmaCerrada: firmaDe(n) } : {}) } }
 }
 
 /**
@@ -272,14 +312,22 @@ export function conRechazo(b: Borrador, codigo: string | undefined, mensaje: str
 export const servidorSinActualizar = (o: Pick<ItemOutbox, "estado" | "error">) => o.estado === "rechazado" && /^Operación desconocida/i.test(o.error || "")
 export const sinSubir = (b: Borrador): Borrador => ({ ...b, vivo: { ...(b.vivo ?? VIVO_VACIO), firma: null, firmaCerrada: null } })
 
-/** El pedido del servidor se eliminó o se cerró: lo cargado sigue como un pedido NUEVO. */
-export const comoPedidoNuevo = (b: Borrador): Borrador =>
-  ({ ...b, localId: uuidv4(), numeroPedido: null, vivo: null, items: b.items.map((i) => ({ ...i, detalleId: null })) })
+/**
+ * El pedido del servidor se eliminó o se cerró: lo cargado sigue como un pedido NUEVO. Si era
+ * compartido y se cerró, lo mío que ya estaba adentro sigue ahí (lo confirmó el otro): va solo lo que falta.
+ */
+export const comoPedidoNuevo = (b: Borrador): Borrador => {
+  const adentro = b.vivo?.compartido && b.vivo.aviso?.codigo === "PEDIDO_CERRADO" ? b.vivo.servidor : {}
+  return {
+    ...b, localId: uuidv4(), numeroPedido: null, vivo: null,
+    items: b.items.map((i) => ({ ...i, detalleId: null, cantidad: i.cantidad - (adentro[i.articuloId] ?? 0) })).filter((i) => i.cantidad > 0),
+  }
+}
 
 // ─── Confirmar ───────────────────────────────────────────────────────────────
 
 /** Foto de lo que el servidor tenía al confirmar: si se vuelve a editar sin que haya salido, se retoma desde acá. */
-export type FotoVivo = Pick<EstadoVivo, "pedidoId" | "numero" | "servidor" | "cond" | "obs" | "incierto">
+export type FotoVivo = Pick<EstadoVivo, "pedidoId" | "numero" | "servidor" | "cond" | "obs" | "incierto" | "compartido">
 
 /**
  * Completa la confirmación de un pedido que se fue subiendo. El servidor lo deja igual al carrito
@@ -296,7 +344,9 @@ export function conCierre(payload: OpPedido, b: Borrador, salieron: ItemOutbox[]
     pedidoId: v.pedidoId, numero: v.numero, servidor: Object.fromEntries(esperado(v.servidor, salieron)),
     cond: conds.length ? conds[conds.length - 1]! : v.cond, obs: v.obs,
     ...(salieron.length || v.incierto ? { incierto: true } : {}),
+    ...(v.compartido ? { compartido: true } : {}),
   }
+  const obsSalida = salieron.map((o) => (o.payload as OpVivo).observaciones).filter((o) => o !== undefined)
   return {
     ...payload,
     en_vivo: true,
@@ -307,13 +357,18 @@ export function conCierre(payload: OpPedido, b: Borrador, salieron: ItemOutbox[]
       cond: !!v.pedidoId && !salieron.some((o) => (o.payload as OpVivo).cond_cambio) && mismaCond(cond, v.cond),
       obs: !!v.pedidoId && !salieron.some((o) => (o.payload as OpVivo).observaciones !== undefined) && b.obs.trim() === v.obs,
     },
+    cond_base: foto.cond,
+    obs_base: (obsSalida.length ? obsSalida[obsSalida.length - 1] : v.obs) || null,
     equipo: foto,
   }
 }
 
-/** ¿Hay algo en el servidor para borrar si se descarta? (lo que ya tomó la oficina no es del vendedor) */
+/**
+ * ¿Hay algo en el servidor para borrar si se descarta? Lo que ya tomó la oficina no es del
+ * vendedor; en un pedido compartido que confirmó el otro, lo mío se saca igual.
+ */
 export const hayQueBorrar = (v: FotoVivo | EstadoVivo | null | undefined, salieron: ItemOutbox[]) =>
-  !(v && "aviso" in v && detenido(v)) && (!!v?.pedidoId || !!v?.incierto || salieron.length > 0)
+  !(v && "aviso" in v && detenido(v) && !(v.compartido && v.aviso?.codigo === "PEDIDO_TOMADO")) && (!!v?.pedidoId || !!v?.incierto || salieron.length > 0)
 
 // ─── Lo que ve el vendedor ───────────────────────────────────────────────────
 

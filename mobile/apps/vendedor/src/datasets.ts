@@ -142,6 +142,8 @@ export interface Cliente {
   saldo_proyectado: number
   pagos_sin_rendir: number
   bonificaciones: BonifTipos
+  /** Cliente de dos vendedores: con quién se comparte (nombre) */
+  compartido_con?: string | null
   /** Alta hecha en este equipo que todavía no llegó al servidor */
   sinEnviar?: boolean
 }
@@ -238,9 +240,22 @@ export interface DetallePedido {
 export interface BonifPedido { general?: BonifSeg | null; viajante?: BonifSeg | null; mercaderia?: BonifSeg | null; contado?: BonifSeg | null; contado_todo?: boolean | null }
 
 /** = GET /api/vendedor/pedidos/[id]. id = pedido.id */
+/** Pedido de dos vendedores (docs/DOS-VENDEDORES.md): `pedidos_detalle` trae solo lo MÍO; esto es lo demás. */
+export interface PedidoCompartido {
+  /** Nombre del otro vendedor */
+  con: string
+  otros: Array<{ detalle_id: string; articulo_id: string; cantidad: number; vendedor: string; precio_final: number; descripcion: string | null; sku: string | null; imagen_url: string | null }>
+  /** El otro ya lo confirmó (nombre) */
+  confirmo: string | null
+  yo_confirme: boolean
+  /** Lo que cargue ahora para este cliente se suma a este pedido */
+  se_suma: boolean
+}
+
 export interface PedidoVendedor {
   id: string
   pedido: {
+    compartido?: PedidoCompartido | null
     id: string
     numero_pedido: string | null
     fecha: string
@@ -350,6 +365,9 @@ export interface OpPedido {
   pedido_vivo_id?: string | null
   quitados?: string[]
   sin_cambios?: { cond?: boolean; obs?: boolean }
+  /** Lo que el equipo conocía antes de los cambios: en un pedido compartido el servidor aplica solo la diferencia */
+  cond_base?: OpPedido["cond"]
+  obs_base?: string | null
   equipo?: FotoVivo
   /** Para mostrarlo en "Mis pedidos" antes de que sincronice */
   vista: { cliente_nombre: string; total: number; numero_pedido?: string | null; estado?: string | null; viaje?: { id: string; nombre: string; fecha: string } | null }

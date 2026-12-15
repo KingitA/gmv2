@@ -40,9 +40,11 @@ export function TextoSubida({ b }: { b: Borrador }) {
 }
 
 export function EstadoSubida() {
-  const { borrador } = usePedidoEnCurso()
+  const { borrador, compartido } = usePedidoEnCurso()
   const ops = useNoEnviados()
-  const t = textoDe(situacion(borrador, ops), borrador, llega(useOnline(), borrador, ops))
+  const online = useOnline()
+  if (compartido?.confirmo && borrador?.vivo?.aviso?.codigo === "PEDIDO_TOMADO") return null
+  const t = textoDe(situacion(borrador, ops), borrador, llega(online, borrador, ops))
   if (!t) return null
   return (
     <p role="status" className={`rounded-xl border px-3 py-2 text-sm font-bold ${t.clase}`}>
@@ -59,7 +61,9 @@ export function AvisoVivo() {
   const aviso = p.borrador?.vivo?.aviso
   if (!aviso) return null
   const perdido = pedidoPerdido(p.borrador?.vivo)
-  const suave = aviso.codigo === "OFICINA"
+  // Que el otro vendedor haya confirmado es lo normal en un pedido compartido, no un problema
+  const confirmoElOtro = aviso.codigo === "PEDIDO_TOMADO" && !!p.compartido?.confirmo
+  const suave = aviso.codigo === "OFICINA" || confirmoElOtro
   return (
     <div role="alert" className={`mb-3 rounded-xl border-2 p-3 ${suave ? "border-lavanda-200 bg-lavanda-50" : "border-red-200 bg-red-50"}`}>
       <p className={`text-sm font-bold ${suave ? "text-lavanda-700" : "text-red-700"}`}>{aviso.mensaje}</p>
@@ -67,7 +71,7 @@ export function AvisoVivo() {
         <button onClick={() => void pedidoEnVivo(rt).seguirComoNuevo(uid, p.clienteId)} className="mt-2 min-h-11 w-full rounded-xl bg-emerald-600 text-sm font-bold text-white">
           Seguir como pedido nuevo
         </button>
-      ) : suave ? (
+      ) : suave && !confirmoElOtro ? (
         <button onClick={() => void pedidoEnVivo(rt).cerrarAviso(uid, p.clienteId)} className="mt-1 min-h-11 text-sm font-bold text-lavanda-700 underline">Entendido</button>
       ) : null}
     </div>

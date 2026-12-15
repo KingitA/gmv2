@@ -6,6 +6,7 @@ import { DS } from "../../datasets"
 import { useBorradores, type Borrador } from "../../datos/borradores"
 import { usePedidos, useRefrescarAlEntrar } from "../../datos/hooks"
 import { sinLosQueSeEstanCargando, type PedidoVista } from "../../datos/overlay"
+import { Compartido } from "../pedido-nuevo/LoDelOtro"
 import { TextoSubida } from "../pedido-nuevo/EstadoSubida"
 import { GuardadosParaVer, PedidosNoEnviados, useGuardadosPedido } from "../../ui-guardado"
 import { BadgeEstado, fechaAR, formatCurrency, Pantalla, SinEnviar } from "../../ui"
@@ -125,7 +126,7 @@ function TarjetaPedido({ p, onAbrir }: { p: PedidoVista; onAbrir: () => void }) 
   return (
     <button onClick={onAbrir} className="flex h-full w-full items-center justify-between overflow-hidden rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm active:bg-gray-50">
       <div className="min-w-0">
-        <p className="truncate font-bold text-gray-900">{p.cliente?.nombre || "Sin cliente"}</p>
+        <p className="flex items-center gap-2 font-bold text-gray-900"><span className="truncate">{p.cliente?.nombre || "Sin cliente"}</span><Compartido con={p.fila?.pedido.compartido?.con} corto /></p>
         {p.local ? (
           <>
             <p className="truncate text-sm text-gray-500">
