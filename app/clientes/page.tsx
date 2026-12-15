@@ -17,6 +17,7 @@ import { createClient } from "@/lib/supabase/client"
 import { fetchAllRows } from "@/lib/supabase/fetch-all"
 import { normalizeLocal } from "@/lib/search/local-match"
 import { formatDateAR } from "@/lib/utils"
+import { CompartirClientesDialog } from "@/components/clientes/CompartirClientesDialog"
 import { ImportClientesDialog, clientesFieldLabel } from "@/components/clientes/ImportClientesDialog"
 import { HistorialImportacionesDialog } from "@/components/import/HistorialImportacionesDialog"
 import { History } from "lucide-react"
@@ -62,6 +63,7 @@ interface Cliente {
   nivel_puntaje: string
   porcentaje_ajuste: number
   vendedor_id: string | null
+  vendedor2_id?: string | null
   activo: boolean
   condicion_entrega: string | null
   created_at?: string | null
@@ -280,6 +282,8 @@ export default function ClientesPage() {
 
   // ── Filtros por encabezado (tipo Excel), todo en memoria: el padrón entero ya está cargado ──
   const nombreVendedor = useMemo(() => new Map(vendedores.map((v) => [v.id, v.nombre])), [vendedores])
+  /** Uno, o los dos si el cliente es compartido */
+  const vendedoresDe = (c: Cliente) => [c.vendedor_id, c.vendedor2_id].filter(Boolean).map((v) => nombreVendedor.get(v!) ?? "(viajante dado de baja)")
   const nombreLista = useMemo(() => new Map(listasPrecio.map((l: any) => [l.id, l.nombre])), [listasPrecio])
   const defs = useMemo<DefColumna<Cliente>[]>(() => [
     { id: "codigo", valor: (c) => c.codigo_cliente, numero: (c) => (c.codigo_cliente && /^\d+$/.test(c.codigo_cliente) ? Number(c.codigo_cliente) : null) },
@@ -288,7 +292,7 @@ export default function ClientesPage() {
     { id: "direccion", valor: (c) => c.direccion },
     { id: "localidad", valor: (c) => c.localidades?.nombre || c.localidad },
     { id: "zona", valor: (c) => c.localidades?.zonas?.nombre },
-    { id: "viajante", valor: (c) => (c.vendedor_id ? nombreVendedor.get(c.vendedor_id) ?? "(viajante dado de baja)" : null) },
+    { id: "viajante", valor: (c) => vendedoresDe(c).join(" y ") || null, valores: vendedoresDe },
     { id: "saldo", numero: (c) => saldos.get(c.id)?.real ?? 0 },
     { id: "puntaje", numero: (c) => Number(c.puntaje) },
     { id: "nivel", valor: (c) => c.nivel_puntaje },
@@ -363,7 +367,7 @@ export default function ClientesPage() {
       localidad: c.localidades?.nombre || c.localidad,
       provincia: c.provincia,
       zona: c.localidades?.zonas?.nombre ?? null,
-      vendedor: c.vendedor_id ? nombreVendedor.get(c.vendedor_id) ?? null : null,
+      vendedor: vendedoresDe(c).join(" y ") || null,
       telefono: c.telefono,
       email: c.mail,
       lista: c.lista_precio_id ? nombreLista.get(c.lista_precio_id) ?? null : null,
@@ -462,6 +466,7 @@ export default function ClientesPage() {
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
+                <CompartirClientesDialog clientes={filteredClientes} vendedores={vendedores} filtrado={chips.length > 0 || searchTerm.trim() !== ""} onListo={loadClientes} />
                 <Button variant="outline" className="gap-2" onClick={() => setIsHistorialOpen(true)}>
                   <History className="h-4 w-4" />
                   Historial
@@ -568,7 +573,7 @@ export default function ClientesPage() {
                         <TableCell className="hidden max-w-[180px] truncate text-muted-foreground 2xl:table-cell 2xl:max-w-[240px]" title={cliente.direccion || undefined}>{cliente.direccion || "-"}</TableCell>
                         <TableCell className="max-w-[140px] truncate text-muted-foreground 2xl:max-w-[170px]" title={cliente.localidades?.nombre || cliente.localidad || undefined}>{cliente.localidades?.nombre || cliente.localidad || "-"}</TableCell>
                         <TableCell className="max-w-[110px] truncate text-muted-foreground 2xl:max-w-[130px]">{cliente.localidades?.zonas?.nombre || "-"}</TableCell>
-                        <TableCell className="max-w-[130px] truncate text-muted-foreground 2xl:max-w-[160px]" title={(cliente.vendedor_id && nombreVendedor.get(cliente.vendedor_id)) || undefined}>{(cliente.vendedor_id && nombreVendedor.get(cliente.vendedor_id)) || "-"}</TableCell>
+                        <TableCell className="max-w-[130px] truncate text-muted-foreground 2xl:max-w-[160px]" title={vendedoresDe(cliente).join(" y ") || undefined}>{vendedoresDe(cliente).map((n) => <div key={n} className="truncate">{n}</div>)}{!cliente.vendedor_id && "-"}</TableCell>
                         <TableCell className="whitespace-nowrap text-right tabular-nums">
                           {(() => {
                             const s = saldos.get(cliente.id)
@@ -723,8 +728,8 @@ export default function ClientesPage() {
               </div>
               {selectedCliente?.vendedor_id && (
                 <div className="col-span-2 bg-indigo-50 rounded-xl p-3.5 border border-indigo-100">
-                  <p className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider mb-1">Vendedor asignado</p>
-                  <p className="font-bold text-sm text-indigo-800">👤 {vendedores.find((v) => v.id === selectedCliente?.vendedor_id)?.nombre || "—"}</p>
+                  <p className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider mb-1">{selectedCliente.vendedor2_id ? "Vendedores (compartido)" : "Vendedor asignado"}</p>
+                  <p className="font-bold text-sm text-indigo-800">👤 {vendedoresDe(selectedCliente).join(" y ")}</p>
                 </div>
               )}
             </div>

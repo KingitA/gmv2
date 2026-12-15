@@ -32,6 +32,13 @@ export interface DefColumna<T> {
     id: string
     valor?: (r: T) => string | null | undefined
     numero?: (r: T) => number | null | undefined
+    /** Varios valores en la celda (los dos vendedores de un cliente): la fila aparece en cada uno. */
+    valores?: (r: T) => string[]
+}
+
+const valoresDe = <T,>(r: T, def: DefColumna<T>): Array<string | null | undefined> => {
+    const varios = def.valores?.(r)
+    return varios?.length ? varios : [def.valor?.(r)]
 }
 
 export function claveValor(v: string | null | undefined): string {
@@ -56,7 +63,7 @@ export function hayFiltros(filtros: Filtros): boolean {
 
 function pasa<T>(r: T, def: DefColumna<T>, f: FiltroColumna): boolean {
     if (f.valores != null && def.valor) {
-        if (!f.valores.includes(claveValor(def.valor(r)))) return false
+        if (!valoresDe(r, def).some((v) => f.valores!.includes(claveValor(v)))) return false
     }
     if ((f.min != null || f.max != null) && def.numero) {
         const n = def.numero(r)
@@ -87,8 +94,7 @@ export function calcularFacetas<T>(
         if (!def?.valor) continue
         const base = aplicarFiltros(rows, defs, filtros, id)
         const conteo = new Map<string, { cantidad: number; formas: Map<string, number> }>()
-        for (const r of base) {
-            const crudo = def.valor(r)
+        for (const crudo of base.flatMap((r) => valoresDe(r, def))) {
             const k = claveValor(crudo)
             let e = conteo.get(k)
             if (!e) { e = { cantidad: 0, formas: new Map() }; conteo.set(k, e) }

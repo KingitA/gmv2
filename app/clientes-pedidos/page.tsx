@@ -76,7 +76,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { moneda, fecha, hora, fechaCorta } from "@/lib/formato"
+import { moneda, numero, fecha, hora, fechaCorta } from "@/lib/formato"
+import { partesDe } from "@/lib/pedidos/vendedores-renglon"
 
 type Pedido = {
   id: string
@@ -85,6 +86,7 @@ type Pedido = {
   estado: string
   cliente_id: string
   vendedor_id: string
+  vendedor2_id?: string | null
   viaje_id: string | null
   subtotal: number
   descuento_general: number
@@ -144,6 +146,8 @@ type PedidoDetalle = {
   precio_lista?: number | null
   bonif_general_pct?: number | null
   bonif_viajante_pct?: number | null
+  es_bonificado?: boolean | null
+  vendedores?: Record<string, number> | null
   flete: number
   comision: number
   impuestos: number
@@ -261,6 +265,11 @@ export default function ClientesPedidosPage() {
   const abiertoDesdeListaRef = useRef(false)
   const [pedidoSeleccionado, setPedidoSeleccionado] = useState<Pedido | null>(null)
   const [detallesPedido, setDetallesPedido] = useState<PedidoDetalle[]>([])
+  // Nombres para los pedidos de dos vendedores
+  const [nombreVendedor, setNombreVendedor] = useState<Map<string, string>>(new Map())
+  useEffect(() => {
+    createClient().from("vendedores").select("id, nombre").then(({ data }: { data: any[] | null }) => setNombreVendedor(new Map((data || []).map((v) => [v.id, v.nombre]))))
+  }, [])
   // Descuentos efectivos del pedido abierto (ficha + overrides del pedido + condiciones aparte)
   const [descPedido, setDescPedido] = useState<DescuentosPedido | null>(null)
   // Quién preparó el pedido abierto (picking_items): [{ nombre, renglones, desde, hasta }]
@@ -1112,7 +1121,7 @@ export default function ClientesPedidosPage() {
   const pedidosFiltrados = pedidos.filter((p) => {
     if (busqueda.trim() && !localMatch(busqueda, p.numero_pedido, p.clientes?.nombre_razon_social, p.clientes?.cuit)) return false
     if (filtros.estados.length && !filtros.estados.includes(p.estado)) return false
-    if (filtros.vendedor && p.vendedor_id !== filtros.vendedor) return false
+    if (filtros.vendedor && p.vendedor_id !== filtros.vendedor && p.vendedor2_id !== filtros.vendedor) return false
     if (filtros.zona && zonaDe(p)?.id !== filtros.zona) return false
     if (filtros.prioridad && String(p.prioridad || 3) !== filtros.prioridad) return false
     if (filtros.desde && (p.fecha || "") < filtros.desde) return false
@@ -1944,7 +1953,7 @@ export default function ClientesPedidosPage() {
                     <p className="text-xs text-slate-500">{pedidoSeleccionado.clientes.localidad}</p>
                   )}
                   {pedidoSeleccionado.vendedores?.nombre && (
-                    <p className="text-xs text-blue-600 mt-2 font-semibold">👤 {pedidoSeleccionado.vendedores.nombre}</p>
+                    <p className="text-xs text-blue-600 mt-2 font-semibold">👤 {pedidoSeleccionado.vendedores.nombre}{pedidoSeleccionado.vendedor2_id ? ` y ${nombreVendedor.get(pedidoSeleccionado.vendedor2_id) ?? "otro vendedor"}` : ""}</p>
                   )}
                 </div>
 
@@ -2142,6 +2151,11 @@ export default function ClientesPedidosPage() {
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-medium text-slate-700 truncate">{d.articulos?.descripcion}</p>
                             <p className="text-[10px] text-slate-400 font-mono">{d.articulos?.sku} · {d.articulos?.proveedores?.nombre || "—"}</p>
+                            {pedidoSeleccionado.vendedor2_id && !d.es_bonificado && (
+                              <p className="text-[10px] font-semibold text-indigo-600 truncate">
+                                {Object.entries(partesDe(d, pedidoSeleccionado.vendedor_id)).map(([v, n], _, t) => `${nombreVendedor.get(v) ?? "Otro vendedor"}${t.length > 1 ? ` ${numero(n, 0, 2)}` : ""}`).join(" + ")}
+                              </p>
+                            )}
                           </div>
                           <div className="text-right shrink-0">
                             <span className={`text-sm font-bold ${d.estado_item === "FALTANTE" ? "text-red-600" : d.estado_item === "PARCIAL" ? "text-orange-600" : "text-slate-700"}`}>{textoCantidadPreparada(d)} u.</span>

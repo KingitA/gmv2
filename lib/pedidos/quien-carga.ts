@@ -12,7 +12,15 @@ export const vendedorQueCarga = (): string | null => capturaActual()?.vendedorId
 export async function exigirCargaDesdeLaApp(supabase: any, pedidoId: string): Promise<void> {
   if (capturaActual()?.localId) return
   const { data: pedido } = await supabase.from("pedidos").select("vendedor2_id").eq("id", pedidoId).maybeSingle()
-  if (!pedido?.vendedor2_id) return
+  if (pedido?.vendedor2_id) await exigirOficina(supabase)
+}
+
+/** Igual que la anterior, al CREAR: desde la web saldría un segundo pedido para el mismo cliente. */
+export async function exigirAltaDesdeLaApp(supabase: any, cliente: { vendedor2_id?: string | null }): Promise<void> {
+  if (cliente.vendedor2_id && !capturaActual()?.localId) await exigirOficina(supabase)
+}
+
+async function exigirOficina(supabase: any): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return
   const { data } = await supabase.from("usuarios_roles").select("roles(nombre)").eq("usuario_id", user.id)

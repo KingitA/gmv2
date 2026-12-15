@@ -144,6 +144,7 @@ export default function ClienteDetailPage() {
     percepcion_iibb: 0,
     tipo_canal: "Minorista",
     vendedor_id: "",
+    vendedor2_id: "",
     condicion_entrega: "entregamos_nosotros",
     flete_pago: "", // P2-07: con transporte, "origen" o "destino"
     lista_precio_id: "",
@@ -255,6 +256,7 @@ export default function ClienteDetailPage() {
         percepcion_iibb: c.percepcion_iibb || 0,
         tipo_canal: normalizeEnum(c.tipo_canal, CANAL_MAP, ""),
         vendedor_id: c.vendedor_id || "",
+        vendedor2_id: c.vendedor2_id || "",
         condicion_entrega: normalizeEnum(c.condicion_entrega, ENTREGA_MAP, ""),
         flete_pago: c.flete_pago || "",
         lista_precio_id: c.lista_precio_id || "",
@@ -428,6 +430,7 @@ export default function ClienteDetailPage() {
       nombre: limpiar(formData.nombre) || razonLimpia,
       razon_social: razonLimpia,
       vendedor_id: formData.vendedor_id && formData.vendedor_id !== "none" ? formData.vendedor_id : null,
+      vendedor2_id: formData.vendedor_id && formData.vendedor2_id !== formData.vendedor_id ? formData.vendedor2_id || null : null,
       localidad_id: formData.localidad_id || null,
       // P2-07: el flete en origen/destino solo vale con transporte
       flete_pago: formData.condicion_entrega === "transporte" ? formData.flete_pago || null : null,
@@ -518,6 +521,7 @@ export default function ClienteDetailPage() {
   const listasVisibles = listasPrecio.filter((lp: any) => lp.codigo !== "especial")
   const localidadSel = localidades.find((l: any) => l.id === formData.localidad_id)
   const vendedorSel = vendedores.find((v: any) => v.id === formData.vendedor_id)
+  const vendedor2Sel = vendedorSel && vendedores.find((v: any) => v.id === formData.vendedor2_id)
   const algunoPorSegmento = segMetodo || listaPorSegmento || segDescuentos
   const cantSegmentacion = segmentacion.proveedor.length + segmentacion.marca.length
 
@@ -572,7 +576,7 @@ export default function ClienteDetailPage() {
             {formData.codigo_cliente && <FichaMeta label="Código">{formData.codigo_cliente}</FichaMeta>}
             {formData.cuit && <FichaMeta label="CUIT">{formatCuit(formData.cuit)}</FichaMeta>}
             {localidadSel && <FichaMeta>{localidadSel.nombre}{localidadSel.zonas?.nombre ? ` · ${localidadSel.zonas.nombre}` : ""}</FichaMeta>}
-            {vendedorSel && <FichaMeta label="Vendedor">{vendedorSel.nombre}</FichaMeta>}
+            {vendedorSel && <FichaMeta label={vendedor2Sel ? "Vendedores" : "Vendedor"}>{vendedorSel.nombre}{vendedor2Sel ? ` y ${vendedor2Sel.nombre}` : ""}</FichaMeta>}
             {esNuevo && !formData.nombre_razon_social && <span>Completá al menos el nombre</span>}
           </>
         }
@@ -679,6 +683,15 @@ export default function ClienteDetailPage() {
                 <SelectContent>
                   <SelectItem value="none">Sin vendedor</SelectItem>
                   {vendedores.map((v) => <SelectItem key={v.id} value={v.id}>{v.nombre}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </Campo>
+            <Campo label="Segundo vendedor" nota="venden juntos">
+              <Select value={formData.vendedor2_id || "none"} onValueChange={(v) => set("vendedor2_id", v === "none" ? "" : v)} disabled={!formData.vendedor_id}>
+                <SelectTrigger><SelectValue placeholder="No comparte" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No comparte</SelectItem>
+                  {vendedores.filter((v) => v.id !== formData.vendedor_id).map((v) => <SelectItem key={v.id} value={v.id}>{v.nombre}</SelectItem>)}
                 </SelectContent>
               </Select>
             </Campo>
