@@ -463,7 +463,7 @@ export default function ClientesPedidosPage() {
     cargarPedidos(true)
     cargarSueltosRef.current?.()
     if (modalDetalleAbierto && pedidoSeleccionado) refrescarPedidoAbierto(pedidoSeleccionado.id)
-  }, { esperaMs: 1500 })
+  }, { esperaMs: 1500, minimoMs: 5000 })
   // Renglones del pedido abierto: lo que escanea el depósito y lo que el vendedor
   // agrega, cambia o saca mientras lo está cargando (Juan 15/12/2026).
   useRealtime(["pedidos_detalle"], () => {

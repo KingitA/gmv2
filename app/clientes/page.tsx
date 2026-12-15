@@ -70,6 +70,19 @@ interface Cliente {
   localidades?: { nombre: string; zonas?: { nombre: string } }
 }
 
+/**
+ * Solo lo que la lista, la ficha lateral y la exportación muestran. Nunca "*": la fila trae
+ * también las columnas de la búsqueda (vector y texto), pesadísimas para bajar todo el padrón,
+ * y saturaba la base cuando varias PC tenían esta pantalla abierta (15/12/2026).
+ */
+const COLUMNAS_LISTA = [
+  "id", "codigo_cliente", "nombre", "razon_social", "nombre_razon_social", "localidad", "lista_precio_id",
+  "lista_limpieza_id", "lista_perf0_id", "lista_perf_plus_id", "direccion", "cuit", "condicion_iva", "metodo_facturacion",
+  "localidad_id", "provincia", "telefono", "mail", "condicion_pago", "condicion_pago_tipo", "plazo_dias", "forma_pago",
+  "cheque_dias_desde", "cheque_dias_hasta", "codigo_postal", "nro_iibb", "exento_iibb", "exento_iva", "tipo_canal",
+  "puntaje", "nivel_puntaje", "vendedor_id", "vendedor2_id", "activo", "condicion_entrega", "created_at",
+].join(", ")
+
 /** "Cuenta corriente 30 días · Efectivo" desde los campos nuevos; si el cliente todavía no los tiene, el texto viejo */
 const condicionPagoDe = (c: Cliente): string | null =>
   c.condicion_pago_tipo || c.forma_pago ? textoCondicionPago(normalizarCondicion(c as any)) || null : c.condicion_pago || null
@@ -134,7 +147,7 @@ export default function ClientesPage() {
   }, [])
 
   // En vivo: altas/cambios de clientes hechos por otro usuario o por la app del vendedor
-  useRealtime(["clientes"], () => loadClientes(), { esperaMs: 1500 })
+  useRealtime(["clientes"], () => loadClientes(false), { esperaMs: 1500, minimoMs: 30_000 })
 
   // Búsqueda vía motor unificado (ranking por campo en la base). Incluye dados de
   // baja: el selector Activos / Inactivos / Todos decide qué se ve.
@@ -182,8 +195,8 @@ export default function ClientesPage() {
     } catch { /* la columna queda vacía; el resto de la lista anda igual */ }
   }
 
-  async function loadClientes() {
-    loadSaldos()
+  async function loadClientes(conSaldos = true) {
+    if (conSaldos) loadSaldos()
     const supabase = createClient()
     // Paginado interno para no cortar en 1000 (el padrón crece). Trae también los
     // dados de baja: el selector de estado los muestra a pedido.
@@ -191,7 +204,7 @@ export default function ClientesPage() {
     try {
       data = await fetchAllRows(() => supabase
         .from("clientes")
-        .select("*, localidades(nombre, zonas(nombre))")
+        .select(`${COLUMNAS_LISTA}, localidades(nombre, zonas(nombre))`)
         .is("eliminado_at", null) // P2-02: los eliminados no aparecen ni en "Inactivos"
         .order("nombre_razon_social"), "id")
     } catch (error) {
@@ -466,7 +479,7 @@ export default function ClientesPage() {
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
-                <CompartirClientesDialog clientes={filteredClientes} vendedores={vendedores} filtrado={chips.length > 0 || searchTerm.trim() !== ""} onListo={loadClientes} />
+                <CompartirClientesDialog clientes={filteredClientes} vendedores={vendedores} filtrado={chips.length > 0 || searchTerm.trim() !== ""} onListo={() => loadClientes()} />
                 <Button variant="outline" className="gap-2" onClick={() => setIsHistorialOpen(true)}>
                   <History className="h-4 w-4" />
                   Historial

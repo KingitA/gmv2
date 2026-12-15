@@ -14,13 +14,15 @@ import { createClient } from '@/lib/supabase/client'
 interface Opciones {
   /** Espera antes de recargar, para juntar ráfagas de cambios (ms). */
   esperaMs?: number
+  /** Tiempo mínimo entre una recarga y la siguiente (ms): freno para listas grandes. */
+  minimoMs?: number
   /** false = no suscribir (ej. mientras no hay datos cargados). */
   activo?: boolean
 }
 
 let contador = 0
 
-export function useRealtime(tablas: string[], alCambiar: () => void, { esperaMs = 700, activo = true }: Opciones = {}) {
+export function useRealtime(tablas: string[], alCambiar: () => void, { esperaMs = 700, minimoMs = 0, activo = true }: Opciones = {}) {
   const cb = useRef(alCambiar)
   cb.current = alCambiar
   const clave = tablas.join(',')
@@ -29,9 +31,19 @@ export function useRealtime(tablas: string[], alCambiar: () => void, { esperaMs 
     if (!activo || tablas.length === 0) return
     const supabase = createClient()
     let timer: ReturnType<typeof setTimeout> | null = null
+    let ultima = 0
+    let pendiente = false
+    const recargar = () => {
+      timer = null
+      // Pestaña oculta: no se carga la base por algo que nadie mira; se pone al día al volver.
+      if (document.visibilityState === 'hidden') { pendiente = true; return }
+      pendiente = false
+      ultima = Date.now()
+      cb.current()
+    }
     const disparar = () => {
       if (timer) clearTimeout(timer)
-      timer = setTimeout(() => cb.current(), esperaMs)
+      timer = setTimeout(recargar, Math.max(esperaMs, ultima + minimoMs - Date.now()))
     }
 
     let canal = supabase.channel(`erp-vivo-${clave}-${++contador}`)
@@ -43,7 +55,7 @@ export function useRealtime(tablas: string[], alCambiar: () => void, { esperaMs 
     let ocultoDesde = 0
     const alVisibilidad = () => {
       if (document.visibilityState === 'hidden') ocultoDesde = Date.now()
-      else if (ocultoDesde && Date.now() - ocultoDesde > 15_000) disparar()
+      else if (pendiente || (ocultoDesde && Date.now() - ocultoDesde > 15_000)) disparar()
     }
     document.addEventListener('visibilitychange', alVisibilidad)
     window.addEventListener('online', disparar)
@@ -55,5 +67,5 @@ export function useRealtime(tablas: string[], alCambiar: () => void, { esperaMs 
       supabase.removeChannel(canal)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clave, activo, esperaMs])
+  }, [clave, activo, esperaMs, minimoMs])
 }
