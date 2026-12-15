@@ -12,7 +12,7 @@ Fabián y Daniel venden juntos: **un pedido, un comprobante**, y cada artículo 
 7. Lo que carga la oficina es del vendedor principal, salvo que lo cambie.
 
 ## Datos (`20261215b_dos_vendedores.sql`)
-- `clientes.vendedor2_id`, `pedidos.vendedor2_id` (sin FK a propósito: PostgREST se volvería ambiguo) y `vendedores_ids` (calculada): filtrar "los míos" con `.overlaps("vendedores_ids", ids)`, nunca más con `vendedor_id`.
+- `clientes.vendedor2_id`, `pedidos.vendedor2_id` (sin FK a propósito: PostgREST se volvería ambiguo) y `vendedores_ids` (la mantiene un trigger): filtrar "los míos" con `.overlaps("vendedores_ids", ids)`, nunca más con `vendedor_id`.
 - `pedidos_detalle.vendedores` = `{"<vendedor_id>": cantidad}`. `NULL` = todo del vendedor del pedido. La suma siempre es `cantidad` (trigger); si la oficina cambia la cantidad se reparte en proporción.
 - `pedido_renglon_parte(detalle, vendedor, cantidad)`: fija la parte de uno con la fila tomada.
 - `pedidos_equipos(movil_local_id, pedido_id, vendedor_id, confirmado_at)`: con qué id conoce cada teléfono el pedido. Solo service role.

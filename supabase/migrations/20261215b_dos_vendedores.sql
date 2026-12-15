@@ -20,11 +20,29 @@
 alter table public.clientes add column if not exists vendedor2_id uuid;
 alter table public.pedidos  add column if not exists vendedor2_id uuid;
 
--- Calculada por la base (no dispara nada ni hay que mantenerla): para filtrar "los míos"
+-- Los dos juntos, para filtrar "los míos". Se llena calculada (sin disparar ningún trigger ni
+-- resincronizar los teléfonos) y enseguida pasa a ser una columna común: la importación por
+-- Excel graba la fila entera y una columna calculada la haría fallar. La mantiene zz_vendedores_ids.
 alter table public.clientes add column if not exists vendedores_ids uuid[]
   generated always as (array_remove(array[vendedor_id, vendedor2_id], null)) stored;
 alter table public.pedidos add column if not exists vendedores_ids uuid[]
   generated always as (array_remove(array[vendedor_id, vendedor2_id], null)) stored;
+
+alter table public.clientes alter column vendedores_ids drop expression if exists;
+alter table public.pedidos  alter column vendedores_ids drop expression if exists;
+
+create or replace function public.trg_vendedores_ids()
+returns trigger language plpgsql as $fn$
+begin
+  new.vendedores_ids := array_remove(array[new.vendedor_id, new.vendedor2_id], null);
+  return new;
+end;
+$fn$;
+-- "zz": corre última, después de los que cambian el vendedor
+drop trigger if exists zz_vendedores_ids on public.clientes;
+create trigger zz_vendedores_ids before insert or update on public.clientes for each row execute function public.trg_vendedores_ids();
+drop trigger if exists zz_vendedores_ids on public.pedidos;
+create trigger zz_vendedores_ids before insert or update on public.pedidos for each row execute function public.trg_vendedores_ids();
 
 create index if not exists idx_clientes_vendedores_ids on public.clientes using gin (vendedores_ids);
 create index if not exists idx_pedidos_vendedores_ids  on public.pedidos  using gin (vendedores_ids);
