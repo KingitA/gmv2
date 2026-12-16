@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react"
 import { parseOrderFile, processMatches, type ParseResult } from "@/lib/actions/ai-order-import"
 import { createPedido } from "@/lib/actions/pedidos"
 import { notaImportacionArchivos } from "@/lib/pedidos/nota-origen"
+import { convertirBultos } from "@/lib/pedidos/bultos-importacion"
 
 export type QueueItemStatus = "waiting" | "processing" | "needs_review" | "done" | "error"
 
@@ -21,6 +22,8 @@ export type QueueItem = {
   overrides?: PedidoOverrides
   /** Escrita a mano en el modal (va al pie de los comprobantes) */
   observaciones?: string
+  /** Las cantidades del archivo son bultos (tilde del modal): se cargan en unidades */
+  enBultos?: boolean
   parseResult?: ParseResult
   pedidoNumero?: string
   pedidoId?: string
@@ -32,7 +35,7 @@ export function useOrderQueue(onOrderCreated?: () => void) {
   const [queue, setQueue] = useState<QueueItem[]>([])
   const processingRef = useRef(false)
 
-  const addToQueue = useCallback((clienteId: string, clienteNombre: string, files: File[], overrides?: PedidoOverrides, observaciones?: string) => {
+  const addToQueue = useCallback((clienteId: string, clienteNombre: string, files: File[], overrides?: PedidoOverrides, observaciones?: string, enBultos = false) => {
     const item: QueueItem = {
       id: crypto.randomUUID(),
       clienteId,
@@ -40,6 +43,7 @@ export function useOrderQueue(onOrderCreated?: () => void) {
       files,
       overrides,
       observaciones: observaciones?.trim() || undefined,
+      enBultos,
       status: "waiting",
       addedAt: new Date(),
     }
@@ -84,8 +88,12 @@ export function useOrderQueue(onOrderCreated?: () => void) {
         const matchedIds = parseResult.items.filter(i => i.matchedProduct).map(i => i.matchedProduct!.id)
         const hayDuplicados = new Set(matchedIds).size !== matchedIds.length
 
+        // En bultos: si a algún artículo le falta el bulto (o es raro), lo mira una persona
+        const unidadesDe = (i: ParseResult["items"][number]) => nextWaiting.enBultos ? convertirBultos(i).unidades : i.quantity
+        const bultosClaros = !nextWaiting.enBultos || parseResult.items.every(i => convertirBultos(i).aviso === null && !!convertirBultos(i).unidades)
+
         // Check if all items are high confidence and we have the client
-        const allHigh = parseResult.items.length > 0 && !hayDuplicados &&
+        const allHigh = parseResult.items.length > 0 && !hayDuplicados && bultosClaros &&
           parseResult.items.every(i => i.confidence === "HIGH" && i.matchedProduct)
 
         if (allHigh) {
@@ -94,12 +102,12 @@ export function useOrderQueue(onOrderCreated?: () => void) {
             cliente_id: nextWaiting.clienteId,
             items: parseResult.items.map(i => ({
               producto_id: i.matchedProduct!.id,
-              cantidad: i.quantity,
+              cantidad: unidadesDe(i)!,
               precio_unitario: i.matchedProduct!.precio_base || 0,
               descuento: 0,
             })),
             // Nota del sistema con los archivos (solo pedido) + lo escrito a mano (también comprobantes)
-            nota_origen: notaImportacionArchivos(nextWaiting.files.map((f) => f.name)),
+            nota_origen: notaImportacionArchivos(nextWaiting.files.map((f) => f.name), { enBultos: nextWaiting.enBultos }),
             observaciones: nextWaiting.observaciones,
             ...nextWaiting.overrides,
           })
@@ -130,6 +138,7 @@ export function useOrderQueue(onOrderCreated?: () => void) {
     process()
   }, [queue, updateItem, onOrderCreated])
 
+  // `items` llega con `quantity` ya en UNIDADES (en bultos, la revisión las calculó)
   const confirmOrder = useCallback(async (
     itemId: string,
     items: ParseResult["items"],
@@ -147,7 +156,7 @@ export function useOrderQueue(onOrderCreated?: () => void) {
         precio_unitario: i.matchedProduct!.precio_base || 0,
         descuento: 0,
       })),
-      nota_origen: notaImportacionArchivos((queueItem?.files ?? []).map((f) => f.name)),
+      nota_origen: notaImportacionArchivos((queueItem?.files ?? []).map((f) => f.name), { enBultos: queueItem?.enBultos }),
       observaciones: queueItem?.observaciones,
       ...queueItem?.overrides,
     })

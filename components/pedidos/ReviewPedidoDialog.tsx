@@ -12,7 +12,8 @@ import { Loader2, CheckCircle, AlertTriangle, Search, AlertCircle, X } from "luc
 import type { ParseResult, ParsedItem } from "@/lib/actions/ai-order-import"
 import { toast } from "sonner"
 import { InputMonto } from "@/components/ui/input-monto"
-import { moneda } from "@/lib/formato"
+import { moneda, numero } from "@/lib/formato"
+import { convertirBultos } from "@/lib/pedidos/bultos-importacion"
 
 interface ReviewPedidoDialogProps {
   open: boolean
@@ -21,6 +22,8 @@ interface ReviewPedidoDialogProps {
   clienteNombre: string
   clienteId: string
   parseResult: ParseResult
+  /** Las cantidades leídas son bultos: acá se ven los bultos y las unidades que se cargan */
+  enBultos?: boolean
   onConfirm: (itemId: string, items: ParseResult["items"], clienteId: string) => Promise<void>
 }
 
@@ -33,6 +36,34 @@ const getConfidenceColor = (conf: string) => {
   }
 }
 
+/** Celda de cantidad de un pedido en bultos: "1 bulto ×120 = 120 u". */
+function CantidadEnBultos({ item, onCambiar }: { item: ParsedItem; onCambiar: (c: Partial<ParsedItem>) => void }) {
+  const c = convertirBultos(item)
+  const aMano = c.aviso === "sin_bulto" || c.aviso === "no_entero"
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+        <InputMonto decimales={3} soloPositivos className="h-8 w-16 text-center" value={c.bultos} aria-label="Bultos"
+          onChange={(n) => onCambiar({ cantidadLeida: n ?? 0 })} />
+        <span>{c.bultos === 1 ? "bulto" : "bultos"}{c.porBulto ? ` ×${numero(c.porBulto, 0, 2)}` : ""} =</span>
+        {item.matchedProduct && aMano ? (
+          <InputMonto decimales={0} soloPositivos className="h-8 w-20 border-amber-400 text-center" value={item.unidadesAMano ?? null} aria-label="Unidades"
+            placeholder="unid." onChange={(n) => onCambiar({ unidadesAMano: n ? Math.trunc(n) : null })} />
+        ) : (
+          <b className="whitespace-nowrap text-sm text-indigo-700">{c.unidades && item.matchedProduct ? `${numero(c.unidades, 0, 2)} u` : "—"}</b>
+        )}
+      </div>
+      {item.matchedProduct && c.aviso && (
+        <p className="text-[11px] leading-tight text-amber-700">
+          {c.aviso === "sin_bulto" ? "El artículo no tiene cargado el bulto: poné las unidades a mano."
+            : c.aviso === "no_entero" ? "No da unidades enteras: poné las unidades a mano."
+            : "El bulto figura de 1 unidad: fijate si está bien."}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function ReviewPedidoDialog({
   open,
   onOpenChange,
@@ -40,6 +71,7 @@ export function ReviewPedidoDialog({
   clienteNombre,
   clienteId,
   parseResult,
+  enBultos = false,
   onConfirm,
 }: ReviewPedidoDialogProps) {
   const [items, setItems] = useState<ParsedItem[]>(parseResult.items)
@@ -66,7 +98,8 @@ export function ReviewPedidoDialog({
   const linkProduct = (idx: number, product: any) => {
     clearTimeout(searchTimer.current); searchSeq.current++
     setItems(prev => prev.map((item, i) => i === idx
-      ? { ...item, matchedProduct: product, confidence: "HIGH" }
+      // En bultos las unidades salen solas del bulto del artículo NUEVO
+      ? { ...item, matchedProduct: product, confidence: "HIGH", unidadesAMano: null }
       : item
     ))
     setSearchingIdx(null)
@@ -74,7 +107,14 @@ export function ReviewPedidoDialog({
     setProductsFound([])
   }
 
+  const cambiar = (idx: number, cambio: Partial<ParsedItem>) =>
+    setItems(prev => prev.map((it, i) => i === idx ? { ...it, ...cambio } : it))
+
+  // Artículos a los que todavía no se les sabe las unidades (sin bulto cargado): no se inventan
+  const sinUnidades = enBultos ? items.filter(i => i.matchedProduct && !convertirBultos(i).unidades).length : 0
+
   const handleConfirm = async () => {
+    if (sinUnidades) return
     const validItems = items.filter(i => i.matchedProduct)
     if (validItems.length === 0) {
       toast.error("No hay artículos vinculados")
@@ -82,7 +122,9 @@ export function ReviewPedidoDialog({
     }
     setCreating(true)
     try {
-      await onConfirm(queueItemId, items, clienteId)
+      // Única conversión a unidades: sobre una copia, al crear (reintentar no vuelve a multiplicar)
+      const enUnidades = enBultos ? items.map(i => ({ ...i, quantity: convertirBultos(i).unidades ?? 0 })) : items
+      await onConfirm(queueItemId, enUnidades, clienteId)
       toast.success("Pedido creado exitosamente")
       onOpenChange(false)
     } catch (err: any) {
@@ -94,6 +136,7 @@ export function ReviewPedidoDialog({
 
   const allHigh = items.every(i => i.confidence === "HIGH")
   const needsAttention = items.filter(i => i.confidence !== "HIGH")
+  const conAvisoDeBulto = enBultos ? items.filter(i => i.matchedProduct && convertirBultos(i).aviso).length : 0
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -133,13 +176,20 @@ export function ReviewPedidoDialog({
             </div>
           </div>
 
+          {enBultos && (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900 shrink-0">
+              <b>Pedido en bultos.</b> La primera cantidad son los bultos del archivo; en azul, las <b>unidades que se van a cargar</b>.
+              {conAvisoDeBulto > 0 && <span className="font-semibold text-amber-800"> Hay {conAvisoDeBulto} artículo(s) para mirar el bulto.</span>}
+            </div>
+          )}
+
           {/* Items table */}
           <ScrollArea className="flex-1 border rounded-md min-h-0 bg-background">
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-[55%]">Artículo</TableHead>
-                  <TableHead className="w-[100px] text-center">Cant.</TableHead>
+                  <TableHead className={`${enBultos ? "w-[230px]" : "w-[100px]"} text-center`}>{enBultos ? "Bultos → unidades" : "Cant. (unidades)"}</TableHead>
                   <TableHead className="w-[100px] text-center">Confianza</TableHead>
                   <TableHead className="w-10"><span className="sr-only">Quitar</span></TableHead>
                 </TableRow>
@@ -211,15 +261,16 @@ export function ReviewPedidoDialog({
                       )}
                     </TableCell>
                     <TableCell className="text-center">
-                      <InputMonto
-                        decimales={0} soloPositivos
-                        className="h-8 w-20 mx-auto text-center"
-                        value={item.quantity}
-                        onChange={(n) => {
-                          const val = Math.trunc(n ?? 0)
-                          setItems(prev => prev.map((it, i) => i === idx ? { ...it, quantity: val } : it))
-                        }}
-                      />
+                      {enBultos ? (
+                        <CantidadEnBultos item={item} onCambiar={(c) => cambiar(idx, c)} />
+                      ) : (
+                        <InputMonto
+                          decimales={0} soloPositivos
+                          className="h-8 w-20 mx-auto text-center"
+                          value={item.quantity}
+                          onChange={(n) => cambiar(idx, { quantity: Math.trunc(n ?? 0) })}
+                        />
+                      )}
                     </TableCell>
                     <TableCell className="text-center">
                       <Badge variant="secondary" className={`${getConfidenceColor(item.confidence)} text-white border-0`}>
@@ -240,11 +291,16 @@ export function ReviewPedidoDialog({
             </Table>
           </ScrollArea>
 
-          <div className="flex justify-end gap-2 shrink-0">
+          <div className="flex items-center justify-end gap-2 shrink-0">
+            {sinUnidades > 0 && (
+              <p className="mr-auto text-sm font-medium text-amber-800">
+                Faltan las unidades de {sinUnidades} artículo(s): escribilas a mano o quitá el renglón.
+              </p>
+            )}
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
-            <Button onClick={handleConfirm} disabled={creating || items.filter(i => i.matchedProduct).length === 0} className="gap-2">
+            <Button onClick={handleConfirm} disabled={creating || sinUnidades > 0 || items.filter(i => i.matchedProduct).length === 0} className="gap-2">
               {creating && <Loader2 className="h-4 w-4 animate-spin" />}
               Crear Pedido ({items.filter(i => i.matchedProduct).length} artículos)
             </Button>

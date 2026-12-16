@@ -434,6 +434,16 @@ export async function previewPreciosListas(
   return out
 }
 
+interface PrecioDeArticulo {
+  articulo_id: string; precio: number; precioNeto: number; contado: number; ivaIncluido: boolean
+  especial: { bruto: number; oferta_pct: number } | null
+  bonifViajantePct: number; bonifGeneralPct: number
+  /** Va con lista Especial: sin descuentos ni contado */
+  listaEspecial: boolean
+  /** Para resolver contado y mercadería del renglón sin otra consulta (pantalla del mostrador) */
+  segmento: Segmento; proveedor_id: string | null; marca_id: string | null
+}
+
 // Precios de una LISTA de artículos para un cliente en una sola llamada
 // (para mostrar precios en el catálogo del vendedor). Misma resolución que
 // previewPrecioArticulo pero con fetches batcheados y caches compartidos.
@@ -451,7 +461,7 @@ export async function previewPreciosArticulos(
     condiciones_proveedor?: CondicionProveedor[]
     condiciones_marca?: CondicionMarca[]
   } = {},
-): Promise<Array<{ articulo_id: string; precio: number; precioNeto: number; contado: number; ivaIncluido: boolean; especial: { bruto: number; oferta_pct: number } | null; bonifViajantePct: number }>> {
+): Promise<PrecioDeArticulo[]> {
   if (!articuloIds?.length) return []
   const ids = [...new Set(articuloIds)].slice(0, 600)
   const supabase = await createClient()
@@ -470,7 +480,7 @@ export async function previewPreciosArticulos(
   // Misma resolución que previewPrecioArticulo: motor isomórfico (lib/pricing/motor.ts)
   const motor = prepararMotorCliente(insumosConCondicionesDelPedido(insumos, overrides), overrides)
 
-  const out: Array<{ articulo_id: string; precio: number; precioNeto: number; contado: number; ivaIncluido: boolean; especial: { bruto: number; oferta_pct: number } | null; bonifViajantePct: number }> = []
+  const out: PrecioDeArticulo[] = []
   for (const art of articulos || []) {
     try {
       // supabase-js tipa los joins to-one (rubros, proveedor) como arrays; en runtime son objetos
@@ -483,6 +493,11 @@ export async function previewPreciosArticulos(
         ivaIncluido: p.ivaIncluido,
         especial: p.especial,
         bonifViajantePct: p.bonifViajantePct,
+        bonifGeneralPct: p.bonifGeneralPct,
+        listaEspecial: p.listaEspecial,
+        segmento: p.segmento,
+        proveedor_id: (art as any).proveedor_id ?? null,
+        marca_id: (art as any).marca_id ?? null,
       })
     } catch {
       // artículo sin precio calculable: se omite de la respuesta

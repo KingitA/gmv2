@@ -58,6 +58,7 @@ export function ColaProcesamiento({ queue, onRemove, onRetry, onConfirmOrder }: 
                     <p className="text-sm font-medium truncate">{item.clienteNombre}</p>
                     <p className="text-xs text-muted-foreground">
                       {item.files.map(f => f.name).join(", ")}
+                      {item.enBultos && <span className="ml-1.5 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">en bultos</span>}
                     </p>
                     {item.status === "done" && item.pedidoNumero && (
                       <p className="text-xs text-green-600 font-semibold">Pedido #{item.pedidoNumero} creado</p>
@@ -119,6 +120,7 @@ export function ColaProcesamiento({ queue, onRemove, onRetry, onConfirmOrder }: 
           clienteId={reviewingItem.clienteId}
           clienteNombre={reviewingItem.clienteNombre}
           parseResult={reviewingItem.parseResult}
+          enBultos={reviewingItem.enBultos}
           onConfirm={async (itemId, items, clienteId) => {
             await onConfirmOrder(itemId, items, clienteId)
             setReviewingItem(null)

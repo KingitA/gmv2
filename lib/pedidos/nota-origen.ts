@@ -5,9 +5,10 @@
 const PREFIJO_IA = "Importado vía IA"
 
 /** "Importado vía IA - pedido juanenea 27-11.xlsx" (varios archivos: separados por coma) */
-export function notaImportacionArchivos(nombres: (string | null | undefined)[]): string {
+export function notaImportacionArchivos(nombres: (string | null | undefined)[], opts: { enBultos?: boolean } = {}): string {
   const limpios = [...new Set(nombres.map((n) => (n ?? "").trim()).filter(Boolean))]
-  return limpios.length ? `${PREFIJO_IA} - ${limpios.join(", ")}` : PREFIJO_IA
+  const nota = limpios.length ? `${PREFIJO_IA} - ${limpios.join(", ")}` : PREFIJO_IA
+  return opts.enBultos ? `${nota} (cantidades en bultos, pasadas a unidades)` : nota
 }
 
 /**

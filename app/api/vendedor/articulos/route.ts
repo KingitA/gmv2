@@ -1,10 +1,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { NextResponse } from "next/server"
-import { frecuenciaHabituales } from "@/lib/vendedor/habituales"
 import { requireVendedor } from "@/lib/vendedor/session"
-import { hybridSearchIds } from "@/lib/search/hybrid"
-import { fetchAllRows } from "@/lib/supabase/fetch-all"
-import { ARTICULO_SELECT as SELECT, mapArticuloVendedor as mapArticulo } from "@/lib/vendedor/articulos-select"
+import { articulosDeVista } from "@/lib/vendedor/catalogo-servidor"
 
 // GET /api/vendedor/articulos?vista=habituales|ofertas|novedades|categoria|buscar&cliente=&q=&categoria=&subcategoria=
 // - habituales: artículos más pedidos por el cliente (derivado de pedidos_detalle)
@@ -36,103 +33,14 @@ export async function GET(request: Request) {
         .maybeSingle()
       if (!cliente) return NextResponse.json({ error: "Cliente no asignado a vos." }, { status: 404 })
 
-      const frecuencia = await frecuenciaHabituales(supabase, clienteId)
-
-      const topIds = [...frecuencia.entries()]
-        .sort((a, b) => b[1].veces - a[1].veces)
-        .slice(0, 60)
-        .map(([id]) => id)
-      if (!topIds.length) return NextResponse.json({ articulos: [] })
-
-      const { data: articulos } = await supabase
-        .from("articulos")
-        .select(SELECT)
-        .in("id", topIds)
-        .eq("activo", true).gt("precio_base", 0)
-
-      const porId = new Map((articulos || []).map((a: any) => [a.id, a]))
-      const resultado = topIds
-        .map((id) => porId.get(id))
-        .filter(Boolean)
-        .map((a: any) =>
-          mapArticulo(a, {
-            veces_pedido: frecuencia.get(a.id)?.veces || 0,
-            cantidad_habitual: frecuencia.get(a.id)?.ultCantidad || 1,
-          })
-        )
-      return NextResponse.json({ articulos: resultado })
+      return NextResponse.json({ articulos: await articulosDeVista(supabase, "habituales", { clienteId }) })
     }
 
-    if (vista === "ofertas") {
-      let query = supabase
-        .from("articulos")
-        .select(SELECT)
-        .eq("activo", true).gt("precio_base", 0)
-        .gt("descuento_propio", 0)
-      if (categoriaId) query = query.eq("categoria_id", categoriaId)
-      if (subcategoriaId) query = query.eq("subcategoria_id", subcategoriaId)
-      const { data: articulos } = await query.order("descuento_propio", { ascending: false }).limit(300)
-      return NextResponse.json({ articulos: (articulos || []).map((a: any) => mapArticulo(a)) })
-    }
-
-    if (vista === "novedades") {
-      let query = supabase
-        .from("articulos")
-        .select(SELECT)
-        .eq("activo", true).gt("precio_base", 0)
-      if (categoriaId) query = query.eq("categoria_id", categoriaId)
-      if (subcategoriaId) query = query.eq("subcategoria_id", subcategoriaId)
-      const { data: articulos } = await query.order("created_at", { ascending: false }).limit(80)
-      return NextResponse.json({ articulos: (articulos || []).map((a: any) => mapArticulo(a)) })
-    }
-
-    if (vista === "proveedor") {
-      const proveedorId = searchParams.get("proveedor") || ""
-      if (!proveedorId) return NextResponse.json({ error: "Se requiere proveedor." }, { status: 400 })
-      const articulos = await fetchAllRows(() => {
-        let q = supabase
-          .from("articulos")
-          .select(SELECT)
-          .eq("activo", true).gt("precio_base", 0)
-          .eq("proveedor_id", proveedorId)
-        if (categoriaId) q = q.eq("categoria_id", categoriaId)
-        if (subcategoriaId) q = q.eq("subcategoria_id", subcategoriaId)
-        return q.order("descripcion")
-      }, "id")
-      return NextResponse.json({ articulos: articulos.map((a: any) => mapArticulo(a)) })
-    }
-
-    if (vista === "categoria") {
-      if (!categoriaId) return NextResponse.json({ error: "Se requiere categoría." }, { status: 400 })
-      const articulos = await fetchAllRows(() => {
-        let query = supabase
-          .from("articulos")
-          .select(SELECT)
-          .eq("activo", true).gt("precio_base", 0)
-          .eq("categoria_id", categoriaId)
-        if (subcategoriaId) query = query.eq("subcategoria_id", subcategoriaId)
-        return query.order("descripcion")
-      })
-      return NextResponse.json({ articulos: articulos.map((a: any) => mapArticulo(a)) })
-    }
-
-    // buscar
-    if (!q) return NextResponse.json({ articulos: [] })
-    const ids = await hybridSearchIds("articulos", q, 50)
-    if (!ids.length) return NextResponse.json({ articulos: [] })
-
-    const { data: articulos } = await supabase
-      .from("articulos")
-      .select(SELECT)
-      .in("id", ids)
-      .eq("activo", true).gt("precio_base", 0)
-
-    const porId = new Map((articulos || []).map((a: any) => [a.id, a]))
-    const resultado = ids
-      .map((id) => porId.get(id))
-      .filter(Boolean)
-      .map((a: any) => mapArticulo(a))
-    return NextResponse.json({ articulos: resultado })
+    const proveedorId = searchParams.get("proveedor") || ""
+    if (vista === "proveedor" && !proveedorId) return NextResponse.json({ error: "Se requiere proveedor." }, { status: 400 })
+    if (vista === "categoria" && !categoriaId) return NextResponse.json({ error: "Se requiere categoría." }, { status: 400 })
+    const conocida = vista === "ofertas" || vista === "novedades" || vista === "proveedor" || vista === "categoria" ? vista : "buscar"
+    return NextResponse.json({ articulos: await articulosDeVista(supabase, conocida, { q, proveedorId, categoriaId, subcategoriaId }) })
   } catch (error: any) {
     console.error("[vendedor] Error en GET /api/vendedor/articulos:", error)
     return NextResponse.json({ error: error.message }, { status: 500 })
