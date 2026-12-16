@@ -316,7 +316,8 @@ export default function ArticulosPage() {
   // Trae las filas completas de unos ids, respetando su orden
   const hidratar=async(ids:string[],select=SELECT_FILA):Promise<any[]>=>{
     if(ids.length===0) return []
-    const{data}=await sb.from("articulos").select(select).in("id",ids)
+    const{data,error}=await sb.from("articulos").select(select).in("id",ids)
+    if(error) throw new Error(error.message)
     const pos=new Map(ids.map((id,i)=>[id,i]))
     return (data||[]).sort((x:any,y:any)=>pos.get(x.id)!-pos.get(y.id)!)
   }
@@ -330,7 +331,7 @@ export default function ArticulosPage() {
       const ids=await pedirListado(forzar)
       total=ids.length
       a=await hidratar(ids.slice(pg*PS,(pg+1)*PS))
-    } catch(e:any) { console.error("[articulos] listado:",e?.message); a=[]; total=0 }
+    } catch(e:any) { console.error("[articulos] listado:",e?.message); a=[] }
     // Si mientras tanto se pidió otra cosa (otra tecla, otro filtro), esta respuesta ya no sirve
     if(mio!==pedido.current) return
 
@@ -454,8 +455,15 @@ export default function ArticulosPage() {
       const ids=await pedirListado()
       const tandas:string[][]=[]
       for(let i=0;i<ids.length;i+=300) tandas.push(ids.slice(i,i+300))
-      const partes=await Promise.all(tandas.map(t=>hidratar(t,"*,proveedor:proveedores(nombre),marca:marca_id(descripcion)")))
-      const data:any[]=partes.flat()
+      // Solo las columnas del Excel (nunca "*": baja también los datos del buscador) y de a una
+      // tanda, para no saturar la base. Si algo falla o falta, no se entrega un Excel incompleto.
+      const COLS="id,sku,ean13,descripcion,unidades_por_bulto,categoria,subcategoria,precio_compra,porcentaje_ganancia,bonif_recargo,iva_compras,iva_ventas,precio_base,precio_base_contado,proveedor:proveedores(nombre),marca:marca_id(descripcion)"
+      const data:any[]=[]
+      for(const t of tandas) data.push(...await hidratar(t,COLS).catch(()=>hidratar(t,COLS)))
+      if(data.length!==ids.length){
+        sucio.current=true // el próximo intento vuelve a leer el listado
+        throw new Error(`llegaron ${entero(data.length)} de ${entero(ids.length)} artículos. No se generó el Excel; probá de nuevo.`)
+      }
       const fieldMap:Record<string,(a:any)=>any>={
         "SKU":a=>a.sku,"EAN13":a=>a.ean13?.join(', ')||"","Descripción":a=>a.descripcion,"Unid/Bulto":a=>a.unidades_por_bulto||"",
         "Proveedor":a=>a.proveedor?.nombre||"","Marca":a=>a.marca?.descripcion||"","Categoría":a=>a.categoria||"","Subcategoría":a=>a.subcategoria||"",
@@ -468,7 +476,7 @@ export default function ArticulosPage() {
       const ws=XLSX.utils.json_to_sheet(rows); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"Artículos")
       const wo=XLSX.write(wb,{bookType:"xlsx",type:"array"}); const bl=new Blob([wo],{type:"application/octet-stream"})
       const u=URL.createObjectURL(bl); const lk=document.createElement("a"); lk.href=u; lk.download="articulos.xlsx"; lk.click(); URL.revokeObjectURL(u)
-    } catch(e:any){ toast.error(`Error: ${e.message}`) }
+    } catch(e:any){ toast.error(`No se pudo exportar: ${e.message}`) }
     setExporting(false)
   }
 
