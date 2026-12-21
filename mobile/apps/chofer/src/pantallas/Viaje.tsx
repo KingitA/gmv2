@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router"
 import { useNoEnviados, useOnline, useOverlay } from "@gm/core"
 import { fechaHoraCorta, Hoja } from "@gm/core/ui"
 import { DS, esEnCurso, type OpFinalizar, type OpIniciar } from "../datasets"
+import { leerBorrador } from "../datos/borrador-devolucion"
 import { paradasSinResolver, type ParadaVista } from "../datos/overlay"
 import { rechazosDe, useBilletera, useDescargaViaje, useEncolar, useRefrescarAlEntrar, useRefrescarFilas, useViaje } from "../datos/hooks"
 import { AvisosAnulacion, AvisosBcra, Botones, dejarAviso, ESTADO_PARADA, fechaViaje, formatCurrency, Linea, MontoInput, Pantalla, Rechazos, round2, SinDescargar, SinEnviar, useAvisoEntrante, useToast } from "../ui"
@@ -104,6 +105,8 @@ export function Viaje() {
     // Lo que confirma el servidor: estado real del viaje y qué cobros entran a la rendición.
     const sin = paradasSinResolver(v)
     if (sin.length) return setAviso(`Quedan ${sin.length} parada(s) sin resolver: marcá cada una como entregada o no entregada.`)
+    const conDevolucion = paradas.filter((p) => leerBorrador(viajeId, p.cliente_id).length)
+    if (conDevolucion.length) return setAviso(`Hay una devolución sin registrar de ${conDevolucion.map((p) => p.cliente_nombre).join(", ")}: entrá al cliente y registrala o quitala.`)
     if (!viaje.es_titular) return setAviso("El viaje lo rinde el chofer titular.")
     setOcupado(true)
     try {
@@ -172,9 +175,15 @@ export function Viaje() {
         {enCurso && <AvisoAnticipado viajeId={viajeId} parada={p} />}
         {enCurso && (
           // Anticipado sin cobro: la parada solo se puede cerrar como "no entregado" (el servidor frena entregar)
-          <button onClick={() => resultado.abrir(p.id)} className={`mt-3 min-h-14 w-full rounded-xl py-3 text-lg font-bold active:scale-95 ${p.anticipado_bloqueado ? "border-2 border-gray-300 bg-white text-gray-500" : "bg-green-600 text-white"}`}>
-            {p.anticipado_bloqueado ? "✕ No se entregó" : "✔ Confirmar parada"}
-          </button>
+          // (y el aviso ya trae su propio Cobrar). Cobrar al lado: acceso directo (Juan, 21/12/2026)
+          <div className={`mt-3 grid gap-2 ${p.anticipado_bloqueado ? "" : "grid-cols-[2fr_3fr]"}`}>
+            {!p.anticipado_bloqueado && (
+              <button onClick={() => navigate(`/viajes/${viajeId}/clientes/${p.cliente_id}/cobrar`)} className="min-h-14 rounded-xl bg-blue-600 px-1 py-3 text-lg font-bold text-white active:scale-95">💵 Cobrar</button>
+            )}
+            <button onClick={() => resultado.abrir(p.id)} className={`min-h-14 rounded-xl px-1 py-3 font-bold active:scale-95 ${p.anticipado_bloqueado ? "border-2 border-gray-300 bg-white text-lg text-gray-500" : "bg-green-600 text-base text-white"}`}>
+              {p.anticipado_bloqueado ? "✕ No se entregó" : "✔ Confirmar parada"}
+            </button>
+          </div>
         )}
       </div>
     )

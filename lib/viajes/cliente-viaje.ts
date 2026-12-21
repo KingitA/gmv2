@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { creditosAplicadosA, ESTADOS_DEVOLUCION_EN_PROCESO, getSaldosCliente, saldoDeParada } from "@/lib/cuenta-corriente/saldo"
 import { valorarDevoluciones } from "@/lib/cobranzas/valorar-devoluciones"
+import { valorPorRenglon } from "./valor-renglon"
 import { enCobroPorComprobante } from "@/lib/cobranzas/en-cobro"
 import { bonificacionPendientePorComprobante } from "@/lib/cobranzas/bonif-pendiente"
 import { sinPedidosVacios } from "@/lib/pedidos/sin-mercaderia"
@@ -194,6 +195,11 @@ export async function cargarClienteViaje(supabase: SupabaseClient, viajeId: stri
     const descontado = Math.round((descontadoDe.get(d.id) || 0) * 100) / 100
     return {
       ...d,
+      // Lo que descuenta cada renglón (app Chofer: una línea por artículo). Rechazados: sin valor
+      devoluciones_detalle: (d.devoluciones_detalle || []).map((x: any) => {
+        const i = v ? v.renglones.findIndex((r) => r.id === x.id) : -1
+        return i < 0 ? x : { ...x, valor: valorPorRenglon(v!.valor, v!.renglones.map((r) => !!r.origen.fiscal))[i] }
+      }),
       aplica_10: v?.aplica_10 ?? false,
       valor_total: valorTotal,
       valor_descontado: descontado,

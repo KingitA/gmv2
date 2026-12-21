@@ -9,11 +9,13 @@ import { blobABase64, comprimirFoto, urlLocal } from "@gm/cheques/foto"
 import { ofreceAjuste, topeAjuste } from "@gm/cobro"
 import { borradorVacio, borrarBorradorCobro, guardarBorradorCobro, leerBorradorCobro, sanearMetodosRestaurados } from "../datos/borrador-cobro"
 import { montoDelPrincipal, validarCobroConjunto } from "@gm/cobro/conjunto"
-import { DS, ESTADOS_COBRABLES, idClienteViaje, nombreCliente, SIN_VIAJE, type ClienteBusqueda, type MetodoPayload, type OpCobrar } from "../datasets"
+import { DS, esEnCurso, ESTADOS_COBRABLES, idClienteViaje, nombreCliente, SIN_VIAJE, type ClienteBusqueda, type MetodoPayload, type OpCobrar } from "../datasets"
 import { estadoCuentaVacio, resumenCuenta, type EstadoCuenta, type ResumenCuenta } from "../datos/cuenta-cobro"
 import { pdfComprobante, usePdf } from "../datos/comprobantes-pdf"
 import { buscarClientes, useClienteViaje, useClientesTodos, useCuentaParaCobrar, useCuentasBancarias, useEncolar, useMe, useRefrescarFilas, useViaje, uuidv4 } from "../datos/hooks"
 import { viajeDelPago } from "../datos/pago-suelto"
+import { leerBorrador } from "../datos/borrador-devolucion"
+import { AvisoSinRegistrar } from "./DevolucionHoja"
 import { HojaPedido } from "./PedidoDetalle"
 import { SelectorCuenta } from "./SelectorCuenta"
 import { normalizarCuit } from "@gm/formato"
@@ -153,7 +155,7 @@ export function Cobrar() {
 
   const sucio = !listo && (totalMetodos > 0 || r.haySeleccion || agregados.length > 0 || metodosPago.some(esFila))
   const graciaTeclado = useRef(0)
-  const { hoja: hojaDescartar } = useBloqueoSalida(sucio, { titulo: "¿Descartar el cobro?", detalle: "Lo cargado en esta pantalla no se registró todavía.", confirmar: "Descartar" }, { onDescartar: () => borrarBorradorCobro(viajeId, clienteId), ignorarHasta: graciaTeclado, permitir: (p) => p.endsWith("/devolucion") })
+  const { hoja: hojaDescartar } = useBloqueoSalida(sucio, { titulo: "¿Descartar el cobro?", detalle: "Lo cargado en esta pantalla no se registró todavía.", confirmar: "Descartar" }, { onDescartar: () => borrarBorradorCobro(viajeId, clienteId), ignorarHasta: graciaTeclado })
   // Cada cambio queda en el equipo; registrado o vacío, se borra
   useEffect(() => {
     if (listo) return
@@ -251,6 +253,8 @@ export function Cobrar() {
     if (guardandoRef.current || !data) return
     if (!puedeCobrar) return mostrar("El viaje no está activo.", "err")
     if (totalMetodos <= 0) return mostrar("Ingresá al menos un método de pago con monto.", "err")
+    // Lo devuelto y no registrado no está descontado de esta cuenta
+    if (esEnCurso(estadoViaje) && [clienteId, ...agregados.map((a) => a.cliente.id)].some((c) => leerBorrador(viajeId, c).length)) return mostrar("Hay una devolución sin registrar: registrala arriba, o quitala en el cliente, antes de cobrar.", "err")
     for (const m of metodosPago) {
       if (esFila(m) && m.monto > 0 && faltantes(m).length) return mostrar(`Al ${m.tipo === "cheque" ? "cheque" : "comprobante"}${m.numero_cheque ? " " + m.numero_cheque : ""} le falta: ${faltantes(m).join(", ")}.`, "err")
     }
@@ -390,6 +394,7 @@ export function Cobrar() {
       <AvisosBcra />
 
       <div className="space-y-5 p-4">
+        {!sinViaje && [clienteId, ...agregados.map((a) => a.cliente.id)].map((c) => <AvisoSinRegistrar key={c} viajeId={viajeId} clienteId={c} mostrar={mostrar} />)}
         {/* ══ Pedidos y comprobantes a cobrar (cliente de la parada) ══ */}
         <section>
           <h3 className="mb-2 font-bold text-gray-700">A cobrar</h3>

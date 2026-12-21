@@ -6,13 +6,12 @@ import { PagoBuscar, PagoCliente, PagoDetalle, Pagos } from "./pantallas/Pagos"
 import { ViajeRuta } from "./pantallas/ViajeConsulta"
 import { Cliente } from "./pantallas/Cliente"
 import { Cobrar } from "./pantallas/Cobrar"
-import { Devolucion } from "./pantallas/Devolucion"
 
 // Convención (MOBILE.md §8): cada pantalla que el chofer percibe como pantalla es una
 // RUTA (entrada de historial). En la web /chofer eran vistas por useState + useBackTrap.
 //  - Hojas/confirmaciones: ?ver=<nombre> (push) — atrás las cierra
 //  - Tabs, filtros, búsqueda, acordeones: ?tab= ?q= ?abierto= (replace, sin historial)
-// La jerarquía es profunda: inicio → viaje → cliente → (cobrar | devolución).
+// La jerarquía es profunda: inicio → viaje → cliente → cobrar. La devolución es un modal del cliente (21/12/2026).
 // La matriz completa del botón atrás está en MOBILE.md → "Chofer → Navegación".
 export const rutas: RouteObject[] = [
   { path: "/", element: <Inicio /> },
@@ -23,7 +22,7 @@ export const rutas: RouteObject[] = [
   { path: "/viajes/:viajeId/clientes", loader: ({ params }) => redirect(`/viajes/${params.viajeId}`) },
   { path: "/viajes/:viajeId/clientes/:clienteId", element: <Cliente /> },
   { path: "/viajes/:viajeId/clientes/:clienteId/cobrar", element: <Cobrar /> },
-  { path: "/viajes/:viajeId/clientes/:clienteId/devolucion", element: <Devolucion /> },
+  { path: "/viajes/:viajeId/clientes/:clienteId/devolucion", loader: ({ params }) => redirect(`/viajes/${params.viajeId}/clientes/${params.clienteId}`) },
   // Pagos (14/12/2026): lo cobrado y el cobro FUERA de un viaje (la misma pantalla Cobrar, sin :viajeId)
   { path: "/pagos", element: <Pagos /> },
   { path: "/pagos/nuevo", element: <PagoBuscar /> },

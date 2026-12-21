@@ -199,6 +199,8 @@ export interface PagoChofer {
 
 export interface DetallePedido {
   id: string
+  /** Pedido del renglón: la parada puede llevar más de uno. Falta en réplicas viejas */
+  pedido_id?: string | null
   articulo_id: string
   cantidad: number
   precio_final: number
@@ -217,7 +219,7 @@ export interface DevolucionRow {
   /** La factura de origen ya tenía el 10 % contado (el valor ya viene neto). Falta en réplicas viejas. */
   aplica_10?: boolean
   estado: string
-  devoluciones_detalle?: Array<{ id: string; articulo_id: string; cantidad: number; precio_venta_original: number; motivo: string; condicion: string; comprobante_venta_id?: string | null; estado_renglon?: string | null; bonificado_contado?: boolean | null; articulos?: { sku: string | null; descripcion: string } | null }>
+  devoluciones_detalle?: Array<{ id: string; articulo_id: string; cantidad: number; precio_venta_original: number; motivo: string; condicion: string; /** Lo que descuenta este renglón (con IVA, percepciones y 10 %). Falta en réplicas viejas */ valor?: number; comprobante_venta_id?: string | null; estado_renglon?: string | null; bonificado_contado?: boolean | null; articulos?: { sku: string | null; descripcion: string } | null }>
   /** Registrada en este equipo y todavía sin enviar */
   local?: boolean
 }
@@ -376,6 +378,9 @@ export interface Articulo {
   unidades_por_bulto: number | null
   marca?: string | null
   proveedor?: string | null
+  codigo_bulto?: string | null
+  /** Dado de baja: ya no se vende, pero puede volver en una devolución vieja */
+  baja?: boolean
 }
 
 export interface CuentaBancaria { id: string; banco: string; nombre: string; alias: string | null }

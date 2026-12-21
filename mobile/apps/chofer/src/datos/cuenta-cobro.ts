@@ -5,7 +5,7 @@
 
 import { anticiposDeSeleccion, PEDIDO_PREFIX, pedidosContadoAEnviar, pedidosContadoAlAplicarTodo } from "@gm/cobro"
 import { fecha, hoyISO, redondear } from "@gm/formato"
-import { origenDesdeComprado, valorDevolucionConOrigen, type CompradoConOrigen, type OrigenDevolucion } from "@gm/vendedor"
+import { origenDesdeComprado, valorDevolucionConOrigen, valorPorRenglon, type CompradoConOrigen, type OrigenDevolucion } from "@gm/vendedor"
 import type { ComprobanteCobro, ComprobanteRef, CondicionesCobro, CuentaCobro, MovimientoComprobante, PedidoCobro } from "../datasets"
 
 const r2 = (n: number) => redondear(n)
@@ -84,14 +84,22 @@ export function valorEstimadoDevolucion(
   comprados: Array<Partial<CompradoConOrigen> & { comprobante_venta_id: string | null; tipo_comprobante: string }>,
   alicuotaIIBB = 0,
 ): number {
-  return valorDevolucionConOrigen(
-    items.map((i) => {
-      const c = comprados.find((x) => x.comprobante_venta_id && x.comprobante_venta_id === i.comprobante_venta_id)
-      const origen = i.origen_comp ?? (c ? origenDesdeComprado({ numero_comprobante: "", ultimo_precio: Number(i.precio_venta_original) || 0, ...c }) : null)
-      return { cantidad: Number(i.cantidad) || 0, precio_venta_original: Number(i.precio_venta_original) || 0, origen }
-    }),
-    alicuotaIIBB,
-  ).total
+  return valuarDevolucion(items, comprados, alicuotaIIBB).total
+}
+
+/** Ídem, con lo que descuenta cada renglón (la suma da el total al centavo). */
+export function valuarDevolucion(
+  items: Parameters<typeof valorEstimadoDevolucion>[0],
+  comprados: Parameters<typeof valorEstimadoDevolucion>[1],
+  alicuotaIIBB = 0,
+): { total: number; porRenglon: number[] } {
+  const renglones = items.map((i) => {
+    const c = comprados.find((x) => x.comprobante_venta_id && x.comprobante_venta_id === i.comprobante_venta_id)
+    const origen = i.origen_comp ?? (c ? origenDesdeComprado({ numero_comprobante: "", ultimo_precio: Number(i.precio_venta_original) || 0, ...c }) : null)
+    return { cantidad: Number(i.cantidad) || 0, precio_venta_original: Number(i.precio_venta_original) || 0, origen }
+  })
+  const v = valorDevolucionConOrigen(renglones, alicuotaIIBB)
+  return { total: v.total, porRenglon: valorPorRenglon(v, renglones.map((r) => !!r.origen?.fiscal)) }
 }
 
 /** Lo que una devolución descuenta en el cobro: su valor con la regla única (−10 % si la factura fue contado); el bruto solo en réplicas viejas. */

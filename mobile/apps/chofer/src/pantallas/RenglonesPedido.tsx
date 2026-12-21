@@ -1,32 +1,16 @@
 import { useRef, useState, type ReactNode } from "react"
-import { useNavigate } from "react-router"
 import type { DetallePedido } from "../datasets"
-import { agregarAlBorrador } from "../datos/borrador-devolucion"
 import { formatCurrency } from "../ui"
 
 // Renglones de un pedido con "deslizá para devolver". Los usan la ficha del cliente (pedido del
 // viaje) y el detalle de un pedido abierto desde el cobro (03/11/2026: también los de antes).
+// "Devolver" abre el modal con cantidad, precio, condición y motivo (DevolucionHoja.tsx, 21/12/2026).
 
-export function RenglonesPedido({ detalle, viajeId, clienteId, puedeDevolver }: { detalle: DetallePedido[]; viajeId: string; clienteId: string; puedeDevolver: boolean }) {
-  const navigate = useNavigate()
-  const devolver = (item: DetallePedido) => {
-    agregarAlBorrador(viajeId, clienteId, {
-      articulo_id: item.articulo_id,
-      sku: item.articulos?.sku ?? null,
-      descripcion: item.articulos?.descripcion || "Artículo",
-      // Del pedido: por defecto vuelve TODO lo facturado (se corrige si es parcial)
-      cantidad: item.cantidad,
-      precio_venta_original: item.precio_final,
-      motivo: "otro",
-      condicion: "vendible",
-      origen: "pedido",
-    })
-    navigate(`/viajes/${viajeId}/clientes/${clienteId}/devolucion`)
-  }
+export function RenglonesPedido({ detalle, puedeDevolver, onDevolver }: { detalle: DetallePedido[]; puedeDevolver: boolean; onDevolver: (item: DetallePedido) => void }) {
   return (
     <div className="divide-y divide-gray-100">
       {detalle.map((item) => (
-        <SwipeableItem key={item.id} onDevolver={() => devolver(item)} disabled={!puedeDevolver}>
+        <SwipeableItem key={item.id} onDevolver={() => onDevolver(item)} disabled={!puedeDevolver}>
           <div className="flex items-center justify-between px-4 py-3 text-sm">
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium text-gray-800">{item.articulos?.descripcion || "Artículo"}</p>

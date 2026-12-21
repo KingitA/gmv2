@@ -1994,6 +1994,15 @@ Detalle en `docs/PENDIENTES-APPS-SALIDA.md`, sección "Segunda prueba integral (
 - Teclado: lo maneja el core (`instalarTeclado`, `--gm-teclado`); la app no tiene arreglos propios
   aparte de "Enter cierra el teclado" (`useEnterCierraTeclado`), que el core no hace.
 
+### v0.3.16 (21/12/2026): devolver desde el pedido, buscar y escanear, Cobrar en la lista (pedido de Juan)
+- **Lista del viaje**: "💵 Cobrar" al lado de "✔ Confirmar parada" (con anticipado bloqueado ya lo trae su aviso).
+- **Modal de devolución** (`DevolucionHoja.tsx`): cantidad (vacía; "Todas (n)" en lo del pedido), precio, condición y motivo, los dos obligatorios. Se abre deslizando el renglón, buscando o **escaneando** (`useLector`). La pantalla y el botón "Devolución" no existen más.
+- **Buscador en la ficha** (`datos/buscar-devolucion.ts`): este pedido → lo que el cliente compró → toda la tabla de artículos, **también los dados de baja** (`chofer_articulos` versión 2). Si no es del pedido, avisa "Mercadería vieja".
+- **Precio** (= servidor): último precio de venta al cliente (no se toca); si no hay, el precio al que le iría hoy (editable). Sin señal y sin precio en el equipo queda "a definir" y lo pone el servidor.
+- **Lista arriba del pedido**, una línea por artículo (descripción, cantidad, total a descontar). Lo cargado vive en localStorage hasta tocar **Registrar devolución**: recién ahí viaja (una operación por pedido de origen), porque una devolución registrada no se puede editar. Cobrar, confirmar la parada y rendir **frenan** si quedó algo sin registrar, con el botón para registrarlo (en rendir, el aviso dice de qué cliente es).
+- Servidor: `devoluciones_detalle[].valor` en la ficha (`lib/viajes/valor-renglon.ts`; suma = valor de la devolución al centavo). Sin migraciones. La APK anda con el servidor viejo, pero sin los dados de baja ni el importe por línea de lo ya registrado.
+- Escanear es con el lector del NuStar; no hay lectura con la cámara del celular.
+
 ### v0.3.15 (14/12/2026): inicio nuevo, Mis viajes y Pagos fuera de un viaje (pedido de Juan)
 - **Inicio:** arriba el viaje en curso o despachado; abajo dos botones, **Mis viajes** y **Pagos**. El historial del inicio pasó al calendario.
 - **Mis viajes** (`/viajes`): calendario con los viajes del chofer (titular o acompañante; último año y programados), dataset `chofer_calendario`. Próximo ⇒ clientes con el estado de cada pedido o "Sin pedidos cargados"; anterior ⇒ entregado, devuelto, cobrado y rendición. Solo consulta (`ViajeConsulta.tsx`); el detalle se baja al entrar (`chofer_viajes` por id) y necesita señal esa vez.
@@ -2139,11 +2148,11 @@ confirmación** (`useBloqueoSalida` = `useBlocker` de react-router: bloquea tamb
 | Cobrar | `/viajes/:id/clientes/:cid/cobrar` (`?abierto=` `?cli=` replace) | Ficha — con datos cargados: **"¿Descartar el cobro?"** (Seguir acá / Descartar) |
 | Diferencia al registrar (diálogo) | `…/cobrar?ver=diff` | cierra el diálogo |
 | Cobro registrado | — | **replace** a la Ficha (atrás desde la ficha va al viaje, nunca a un cobro ya enviado) |
-| Devolución | `/viajes/:id/clientes/:cid/devolucion` (`?q=` replace) | Ficha — con artículos: **"¿Descartar la devolución?"** · registrada ⇒ replace a la Ficha |
-| Deslizar un renglón del pedido ("Devolver") | agrega al borrador y abre Devolución | Ficha (el borrador sobrevive: sessionStorage) |
+| Devolver un artículo (modal, v0.3.16) | `?dev=art:<articulo>\|<pedido>` (parámetro propio: también se abre encima de `?ver=pedido:…` en el cobro) | cierra el modal; lo ya agregado sobrevive (localStorage) |
+| `/viajes/:id/clientes/:cid/devolucion` | ya no existe: redirige a la Ficha | — |
 | Operaciones pendientes | `/pendientes` (core) | la pantalla anterior |
 
-Desde la lista del viaje, "Cobrar" y "Devolución" van DIRECTO a esas pantallas (en la web abrían la
+Desde la lista del viaje, "Cobrar" va DIRECTO a esa pantalla (en la web abría la
 ficha con el sheet): atrás vuelve al viaje.
 
 ### Diferencias con la web (impuestas por navegación / offline / plataforma)

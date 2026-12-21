@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { ItemOutbox } from "../src/db/idb"
 import { cierreDeParadaPorCobro } from "@gm/cobro"
 import { billeteraVisible, clienteDesdeParada, clienteVisible, estadoDescarga, idLocal, paradasSinResolver, viajeVisible } from "../../../apps/chofer/src/datos/overlay"
-import { buscarArticulos, buscarClientes } from "../../../apps/chofer/src/datos/hooks"
+import { buscarClientes } from "../../../apps/chofer/src/datos/hooks"
 import type { BilleteraData, ClienteViajeRow, OpCobrar, ParadaHoja, ViajeDetalle } from "../../../apps/chofer/src/datasets"
 
 // App Chofer: reglas PURAS que hacen que lo que ve el chofer sin señal sea fiel a lo que
@@ -209,7 +209,7 @@ describe("Chofer · billetera y descarga", () => {
     expect(estadoDescarga(null, new Set()).completa).toBe(false)
   })
 
-  it("búsqueda local de clientes (cobro conjunto) y artículos (devolución): todas las palabras, sin acentos, código exacto primero", () => {
+  it("búsqueda local de clientes (cobro conjunto): todas las palabras, sin acentos", () => {
     const clientes = [
       { id: "1", nombre: "Almacén Don José", razon_social: null, nombre_razon_social: null, cuit: "30-1-1", codigo_cliente: "C1", direccion: null, localidad: "Necochea", saldo_actual: 0 },
       { id: "2", nombre: "Kiosco La Esquina", razon_social: "Pérez SRL", nombre_razon_social: null, cuit: "30-2-2", codigo_cliente: "C2", direccion: null, localidad: "Quequén", saldo_actual: 100 },
@@ -217,12 +217,6 @@ describe("Chofer · billetera y descarga", () => {
     expect(buscarClientes(clientes, "jose almacen").map((c) => c.id)).toEqual(["1"])
     expect(buscarClientes(clientes, "perez").map((c) => c.id)).toEqual(["2"])
     expect(buscarClientes(clientes, "")).toEqual([])
-    const arts = [
-      { id: "a", sku: "1001", ean13: ["7790000000001"], descripcion: "Shampoo Kenvue 400ml", imagen_url: null, unidades_por_bulto: 12 },
-      { id: "b", sku: "1002", ean13: null, descripcion: "Jabón líquido avena", imagen_url: null, unidades_por_bulto: 12 },
-    ]
-    expect(buscarArticulos(arts, "7790000000001").map((a) => a.id)).toEqual(["a"])
-    expect(buscarArticulos(arts, "liquido jabon").map((a) => a.id)).toEqual(["b"])
   })
 })
 

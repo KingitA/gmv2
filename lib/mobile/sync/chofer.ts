@@ -8,7 +8,8 @@
 //                          + últimos precios facturados al cliente (devolución de mercadería vieja)
 //   chofer_billetera       = GET /api/chofer/billetera (fila única "billetera")
 //   chofer_clientes        todos los clientes activos con su saldo (cobro conjunto en la calle)
-//   chofer_articulos       catálogo vendible (delta: articulos), para buscar un artículo a devolver
+//   chofer_articulos       TODOS los artículos, también los dados de baja (delta: articulos): una
+//                          devolución vieja puede ser de algo que ya no se vende
 //   chofer_calendario      = GET /api/chofer/calendario: un renglón por viaje (Mis viajes)
 //   chofer_pagos           = GET /api/chofer/pagos: lo que cobró este chofer, con detalle (Pagos)
 //   chofer_catalogos       cuentas bancarias destino de transferencias
@@ -26,7 +27,7 @@ import { GET as calendarioGET } from "@/app/api/chofer/calendario/route"
 import { GET as pagosGET } from "@/app/api/chofer/pagos/route"
 import { cargarMovimientosCliente } from "@/lib/cuenta-corriente/extracto-servidor"
 import { GET as cuentasGET } from "@/app/api/chofer/cuentas-bancarias/route"
-import { fetchAllRows } from "@/lib/supabase/fetch-all"
+import { fetchAllRows, fetchByIds } from "@/lib/supabase/fetch-all"
 import { cargarComprados } from "@/lib/vendedor/comprados"
 import { condicionesDeCobro } from "./condiciones-chofer"
 import { movimientosDeComprobantes } from "./cuenta-comprobantes"
@@ -36,7 +37,7 @@ import { cargarClienteViaje, cargarCuentaCobro, comoUtc } from "@/lib/viajes/cli
 import type { FilaReplica } from "../contrato"
 import { llamarGET } from "../outbox/rutas"
 import type { CtxSync, DatasetDef } from "./motor"
-import { cargarArticulosVendedor, enParalelo } from "./vendedor"
+import { enParalelo } from "./vendedor"
 import { esUuid } from "../uuid"
 
 const ROLES = ["chofer"]
@@ -381,11 +382,33 @@ const clientes: DatasetDef = {
 
 // ─── Catálogo (buscar un artículo a devolver) ────────────────────────────────
 
+const ARTICULO_COLS = "id, sku, ean13, codigo_bulto, descripcion, unidades_por_bulto, imagen_url, activo, marca:marca_id(descripcion), proveedor:proveedor_id(nombre)"
+
+/** Toda la tabla de artículos (pedido de Juan, 21/12/2026), con lo justo para buscar y mostrar. */
+async function cargarArticulosChofer(supabase: any, ids?: string[]): Promise<FilaReplica[]> {
+  const arts: any[] = ids
+    ? await fetchByIds((chunk) => supabase.from("articulos").select(ARTICULO_COLS).in("id", chunk), ids)
+    : await fetchAllRows(() => supabase.from("articulos").select(ARTICULO_COLS))
+  return arts.map((a) => ({
+    id: a.id,
+    sku: a.sku,
+    ean13: a.ean13,
+    codigo_bulto: a.codigo_bulto || null,
+    descripcion: a.descripcion,
+    unidades_por_bulto: a.unidades_por_bulto,
+    imagen_url: a.imagen_url || null,
+    marca: a.marca?.descripcion || null,
+    proveedor: a.proveedor?.nombre || null,
+    ...(a.activo === false ? { baja: true } : {}),
+  }))
+}
+
 const articulos: DatasetDef = {
   nombre: "chofer_articulos",
   roles: ROLES,
   tablas: ["articulos"],
-  cargar: (ctx, ids) => cargarArticulosVendedor(ctx.supabase, ids),
+  version: 2, // 21/12/2026: entran los dados de baja
+  cargar: (ctx, ids) => cargarArticulosChofer(ctx.supabase, ids),
 }
 
 const catalogos: DatasetDef = {

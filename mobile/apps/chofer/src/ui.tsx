@@ -549,3 +549,30 @@ export function Botones({ ocupado, onCancelar, onConfirmar, texto, naranja }: { 
     </div>
   )
 }
+
+/**
+ * Campo de texto a prueba del lector (= app Depósito): el lector en modo teclado "tipea" el código en
+ * el input con foco. Recuerda el valor previo a la ráfaga para restaurarlo cuando fue una lectura.
+ */
+export function useCampoSinRafaga(inicial: string, gapMs = 80) {
+  const [valor, setValor] = useState(inicial)
+  const ref = useRef({ actual: inicial, antesDeRafaga: inicial, ultimoCambio: 0 })
+  const cambiar = useCallback((v: string) => {
+    const r = ref.current
+    const ahora = performance.now()
+    if (ahora - r.ultimoCambio > gapMs) r.antesDeRafaga = r.actual // empieza una (posible) ráfaga
+    r.ultimoCambio = ahora
+    r.actual = v
+    setValor(v)
+  }, [gapMs])
+  /** Llamar cuando el detector reporta una lectura: deshace lo que la ráfaga tipeó. Devuelve el valor restaurado. */
+  const restaurar = useCallback(() => {
+    const r = ref.current
+    if (performance.now() - r.ultimoCambio < 400) {
+      r.actual = r.antesDeRafaga
+      setValor(r.antesDeRafaga)
+    }
+    return r.actual
+  }, [])
+  return { valor, cambiar, restaurar }
+}

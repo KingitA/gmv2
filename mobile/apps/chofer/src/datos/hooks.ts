@@ -179,27 +179,6 @@ export function buscarClientes(clientes: ClienteBusqueda[], q: string, tope = 8)
   return out
 }
 
-export function buscarArticulos(articulos: Articulo[], q: string, tope = 8): Articulo[] {
-  const ps = palabras(q)
-  if (!ps.length) return []
-  const codigo = q.trim()
-  const out: Articulo[] = []
-  // Código exacto primero (sku / EAN)
-  for (const a of articulos) {
-    const eans = Array.isArray(a.ean13) ? a.ean13 : a.ean13 ? [a.ean13] : []
-    if (a.sku === codigo || eans.includes(codigo)) out.push(a)
-  }
-  for (const a of articulos) {
-    if (out.includes(a)) continue
-    const texto = sinAcentos([a.descripcion, a.sku, a.marca, a.proveedor].filter(Boolean).join(" "))
-    if (ps.every((p) => texto.includes(p))) {
-      out.push(a)
-      if (out.length >= tope) break
-    }
-  }
-  return out.slice(0, tope)
-}
-
 export function useClientesTodos() {
   return useDataset<ClienteBusqueda>(DS.clientes)
 }

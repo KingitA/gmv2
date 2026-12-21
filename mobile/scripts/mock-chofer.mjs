@@ -50,6 +50,7 @@ function fixture() {
     const nombre = k < nombres.length ? nombres[k] : `Cliente ${k + 1} SRL`
     clientes.push({ id: uid(7000 + k), nombre, razon_social: nombre, nombre_razon_social: null, cuit: `30-7000${String(k).padStart(4, "0")}-1`, codigo_cliente: `C${k}`, direccion: `Belgrano ${100 + k * 7}`, telefono: k % 3 ? `2262-4${String(10000 + k)}` : null, localidad: k % 2 ? "Necochea" : "Quequén", saldo_actual: 0, condicion_pago: "Cuenta corriente" })
   }
+  articulos[299].baja = true // ya no se vende, pero puede volver en una devolución vieja
   return { articulos, clientes }
 }
 
@@ -178,6 +179,9 @@ const filaViaje = (v) => ({
   devoluciones: S.devoluciones.filter((d) => d.viaje_id === v.id).map((d) => ({ id: d.id, cliente_id: d.cliente_id, numero_devolucion: d.numero_devolucion, estado: d.estado, monto_total: d.monto_total, devoluciones_detalle: d.items.map((i) => ({ cantidad: i.cantidad, estado_renglon: null, articulos: S.f.articulos.find((a) => a.id === i.articulo_id) || null })) })),
   rendiciones: S.rendiciones.filter((r) => r.viaje_id === v.id),
 })
+/** Lo que descuenta un renglón: neto + 21 % si va por factura (sin percepciones); si no, su precio */
+const valorItem = (i) => r2(Number(i.cantidad) * Number(i.precio_venta_original) * (i.origen_comp?.fiscal && i.origen_comp?.exacto ? 1.21 : 1))
+const compradosMock = () => S.f.articulos.slice(10, 16).map((a) => ({ articulo_id: a.id, sku: a.sku, ean13: a.ean13, descripcion: a.descripcion, imagen_url: null, unidades_por_bulto: a.unidades_por_bulto, ultimo_precio: 1234.5, ultima_fecha: "2026-08-20", comprobante_venta_id: uid(4900), numero_comprobante: "0003-00004900", tipo_comprobante: "FA", cantidad_total: 12 }))
 function filaCliente(viajeId, clienteId) {
   const suelto = viajeId === SIN_VIAJE
   const v = suelto ? { id: SIN_VIAJE, estado: "en_curso" } : viajeDe(viajeId), c = clienteDe(clienteId)
@@ -186,7 +190,7 @@ function filaCliente(viajeId, clienteId) {
   const artDe = (id) => S.f.articulos.find((a) => a.id === id)
   const pend = compsDe(clienteId).filter((k) => k.saldo_pendiente > 0).map(({ id, tipo_comprobante, numero_comprobante, fecha, total_factura, saldo_pendiente }) => ({ id, tipo_comprobante, numero_comprobante, fecha, total_factura, saldo_pendiente }))
   const pagos = pagosVivos(viajeId, clienteId).map((p) => ({ id: p.id, monto: p.monto, estado: p.estado, created_at: p.created_at, idempotency_key: p.idempotency_key || null }))
-  const devs = S.devoluciones.filter((d) => d.viaje_id === viajeId && d.cliente_id === clienteId).map((d) => ({ id: d.id, numero_devolucion: d.numero_devolucion, monto_total: d.monto_total, valor_cobro: d.monto_total, aplica_10: false, estado: d.estado, devoluciones_detalle: d.items.map((i, n) => ({ id: `${d.id}:${n}`, comprobante_venta_id: i.origen_comp?.comprobante_venta_id || null, estado_renglon: null, articulo_id: i.articulo_id, cantidad: i.cantidad, precio_venta_original: i.precio_venta_original, motivo: i.motivo, condicion: i.condicion, articulos: { sku: artDe(i.articulo_id)?.sku, descripcion: artDe(i.articulo_id)?.descripcion } })) }))
+  const devs = S.devoluciones.filter((d) => d.viaje_id === viajeId && d.cliente_id === clienteId).map((d) => ({ id: d.id, numero_devolucion: d.numero_devolucion, monto_total: d.monto_total, valor_cobro: r2(d.items.reduce((s, i) => s + valorItem(i), 0)), aplica_10: false, estado: d.estado, devoluciones_detalle: d.items.map((i, n) => ({ id: `${d.id}:${n}`, valor: valorItem(i), comprobante_venta_id: i.origen_comp?.comprobante_venta_id || null, estado_renglon: null, articulo_id: i.articulo_id, cantidad: i.cantidad, precio_venta_original: i.precio_venta_original, motivo: i.motivo, condicion: i.condicion, articulos: { sku: artDe(i.articulo_id)?.sku, descripcion: artDe(i.articulo_id)?.descripcion } })) }))
   const totalDev = r2(devs.reduce((s, d) => s + d.monto_total, 0)), totalCob = r2(pagos.reduce((s, p) => s + p.monto, 0))
   const devolvible = []
   for (const p of S.pedidos.filter((x) => x.cliente_id === clienteId && x.viaje_id === viajeId)) {
@@ -226,7 +230,7 @@ function filaCliente(viajeId, clienteId) {
     // Resumen de cuenta: el mock solo conoce pagos (total − saldo)
     cuenta_comprobantes: Object.fromEntries(compsDe(clienteId).filter((k) => k.total_factura - k.saldo_pendiente > 0.005).map((k) => [k.id, [{ tipo: "devolucion", concepto: "Devolución DEV-00009", fecha: "2026-08-25", monto: 5000 }, { tipo: "pago", concepto: "Pago", fecha: "2026-09-01", monto: r2(k.total_factura - k.saldo_pendiente - 5000) }]])),
     detalle_pedidos: Object.fromEntries(pedidosCli.map((p) => [p.id, p.detalle.map((d) => ({ ...d, pedido_id: p.id, articulos: { sku: artDe(d.articulo_id)?.sku, descripcion: artDe(d.articulo_id)?.descripcion, unidades_por_bulto: artDe(d.articulo_id)?.unidades_por_bulto } }))])),
-    comprados: S.f.articulos.slice(10, 16).map((a) => ({ articulo_id: a.id, sku: a.sku, ean13: a.ean13, descripcion: a.descripcion, imagen_url: null, unidades_por_bulto: a.unidades_por_bulto, ultimo_precio: 1234.5, ultima_fecha: "2026-08-20", comprobante_venta_id: uid(4900), numero_comprobante: "0003-00004900", tipo_comprobante: "FA", cantidad_total: 12 })),
+    comprados: compradosMock(),
   }
 }
 function billetera() {
@@ -589,7 +593,11 @@ createServer(async (req, res) => {
     const d = ped?.detalle.find((x) => x.articulo_id === url.searchParams.get("articuloId"))
     const comp = ped && S.comprobantes.find((k) => k.pedido_id === ped.id && !k.anulado_en)
     if (d && comp) return json(200, { precio: d.precio_final, fecha: comp.fecha, comprobante: comp.numero_comprobante, fuente: "factura", origen: { comprobante_venta_id: comp.id, tipo_comprobante: comp.tipo_comprobante, numero_comprobante: comp.numero_comprobante, fiscal: comp.tipo_comprobante !== "PRES", percepcion_iva: false, bonificado_contado: false, exacto: true, precio: d.precio_final, iva_unitario: null } })
-    return json(200, { precio: 999.99, fecha: null, comprobante: null, fuente: "vigente" })
+    // Comprado antes: el último precio facturado; si no, el precio al que le iría hoy (final, editable)
+    const c = compradosMock().find((x) => x.articulo_id === url.searchParams.get("articuloId"))
+    const base = { percepcion_iva: false, bonificado_contado: false }
+    if (c) return json(200, { precio: c.ultimo_precio, fuente: "comprobante", origen: { ...base, comprobante_venta_id: c.comprobante_venta_id, tipo_comprobante: c.tipo_comprobante, numero_comprobante: c.numero_comprobante, fiscal: true, exacto: true, precio: c.ultimo_precio, iva_unitario: null } })
+    return json(200, { precio: 999.99, fuente: "vigente", origen: { ...base, comprobante_venta_id: null, tipo_comprobante: null, numero_comprobante: null, fiscal: true, exacto: false, precio: null, iva_unitario: null } })
   }
   if (/^\/api\/comprobantes-venta\/.+\/pdf$/.test(url.pathname)) { res.writeHead(302, { Location: "https://placehold.co/600x800.png?text=" + (url.pathname.includes("/pedido/") ? "Comprobantes+del+pedido" : "Comprobante") + "+(mock)", ...cors }); return res.end() }
   if (/^\/api\/remitos\/.+\/pdf$/.test(url.pathname)) { res.writeHead(302, { Location: "https://placehold.co/600x800.png?text=Remito+(mock)", ...cors }); return res.end() }

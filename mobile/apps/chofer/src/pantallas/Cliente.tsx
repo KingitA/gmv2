@@ -1,14 +1,16 @@
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { efectoAnulacionEnParada, TEXTO_ENTREGA_BLOQUEADA } from "@gm/cobro"
-import { useNavigate, useParams } from "react-router"
-import { useNoEnviados, useOnline, useRuntime } from "@gm/core"
+import { useNavigate, useParams, useSearchParams } from "react-router"
+import { esQrOUrl, lecturaError, lecturaOk, useLector, useNoEnviados, useOnline, useRuntime } from "@gm/core"
 import { DS, esEnCurso, ESTADOS_COBRABLES, idClienteViaje, type OpCobroAnular } from "../datasets"
 import { pdfPedido, usePdf } from "../datos/comprobantes-pdf"
-import { textoReparto } from "../datos/devolucion-tope"
+import { buscarDevolucion, indiceDevolucion, porCodigo, type Encontrado } from "../datos/buscar-devolucion"
+import { useDevolucionCliente } from "../datos/devolucion"
 import { valorDeDevolucion } from "../datos/cuenta-cobro"
 import { esIdLocal, keyDeIdLocal } from "../datos/overlay"
-import { rechazosDe, useClienteViaje, useEncolar, useRefrescarFilas, useViaje } from "../datos/hooks"
-import { AvisosAnulacion, AvisosBcra, ESTADO_PARADA, fechaHora, formatCurrency, formatDateAR, HojaConfirmar, Pantalla, Rechazos, RenglonesDevolucion, SinEnviar, TEXTO_PARADA_REABIERTA, useAbrirPdf, useAvisoEntrante, useOverlayDinamico, useToast } from "../ui"
+import { rechazosDe, useArticulos, useClienteViaje, useEncolar, useRefrescarFilas, useViaje } from "../datos/hooks"
+import { AvisosAnulacion, AvisosBcra, ESTADO_PARADA, fechaHora, formatCurrency, formatDateAR, HojaConfirmar, Pantalla, Rechazos, SinEnviar, TEXTO_PARADA_REABIERTA, useAbrirPdf, useAvisoEntrante, useCampoSinRafaga, useOverlayDinamico, useToast } from "../ui"
+import { HojaDevolucion, TarjetaDevoluciones, useHojaDevolucion } from "./DevolucionHoja"
 import { RenglonesPedido } from "./RenglonesPedido"
 import { AvisoAnticipado, textoBultos, useResultadoParada } from "./ResultadoParada"
 
@@ -16,8 +18,10 @@ import { AvisoAnticipado, textoBultos, useResultadoParada } from "./ResultadoPar
 // P2-35: acá adentro va todo lo que salió de la lista del viaje — bultos, "cobrar sí o sí", nota de
 // oficina, remitos y "Confirmar parada" / "Reabrir" — además de lo de siempre:
 // pedido con sus renglones (deslizar para devolver, RenglonesPedido.tsx), "📄 Comprobantes" del pedido, saldo y devoluciones, cobros
-// registrados (con anulación mientras no se rindió), y las dos acciones: Devolución y Cobrar.
-// Las dos "hojas" de la web son RUTAS acá: /cobrar y /devolucion (la jerarquía es real).
+// registrados (con anulación mientras no se rindió) y Cobrar (ruta /cobrar).
+// 21/12/2026 (Juan): se devuelve desde acá — deslizando un renglón, buscando o escaneando un
+// artículo (del pedido o de cualquier otro, que entra como mercadería vieja) se abre el modal
+// (?dev=art:…, DevolucionHoja.tsx); lo devuelto queda ARRIBA del pedido, una línea por artículo.
 // Anular un cobro: ?ver=anular:<pagoId>. Un cobro que todavía no salió del equipo se
 // anula SIN viajar al servidor (se retira de la cola).
 
@@ -37,6 +41,30 @@ export function Cliente() {
   const abrirPdf = useAbrirPdf(mostrar)
   const pdf = usePdf(mostrar)
   const resultado = useResultadoParada(viajeId, viaje?.paradas ?? [], mostrar)
+  const dev = useDevolucionCliente(viajeId, clienteId)
+  const hojaDev = useHojaDevolucion()
+  const { filas: articulos } = useArticulos()
+  const [sp] = useSearchParams()
+  const { valor: q, cambiar: setQ, restaurar } = useCampoSinRafaga("")
+  const indice = useMemo(() => indiceDevolucion({ detalle: data?.pedido?.detalle, pedidoId: data?.pedido?.id ?? null, comprados: data?.comprados, articulos }), [data, articulos])
+  const encontrados = useMemo(() => (q.trim().length >= 2 ? buscarDevolucion(indice, q) : null), [indice, q])
+  // Escanear abre el artículo directo, con el buscador enfocado o no. Con otra hoja abierta, no.
+  useLector({
+    enabled: dev.enCurso && !sp.get("ver") && !sp.get("dev"),
+    ignorarConInputEnfocado: false,
+    onCodigo: (codigo) => {
+      restaurar()
+      if (esQrOUrl(codigo)) { lecturaError(); return mostrar("Ese es un QR: escaneá el código de barras.", "err") }
+      const arts = porCodigo(indice, codigo)
+      if (!arts.length) { lecturaError(); return mostrar(`No hay ningún artículo con el código ${codigo}. Buscalo por nombre.`, "err") }
+      lecturaOk()
+      // Varios artículos con el mismo código: si uno es de este pedido es ese; si no, que elija
+      const delPedido = arts.filter((a) => a.grupo === "pedido")
+      const uno = arts.length === 1 ? arts[0]! : delPedido.length === 1 ? delPedido[0]! : null
+      if (uno) hojaDev.abrirArticulo(uno.articulo_id, uno.pedido_id)
+      else setQ(codigo)
+    },
+  })
   // Con señal, re-leer SOLO esta ficha al entrar
   useRefrescarFilas(DS.clientesViaje, [idClienteViaje(viajeId, clienteId)])
 
@@ -95,11 +123,13 @@ export function Cliente() {
       etiquetaFrescura="Ficha al"
       pie={
         puedeCobrar ? (
-          <div className="border-t border-gray-200 bg-white p-4">
-            <div className="grid grid-cols-2 gap-3">
-              <button onClick={() => navigate(`/viajes/${viajeId}/clientes/${clienteId}/devolucion`)} disabled={!enCurso} className="min-h-14 rounded-2xl border-2 border-amber-200 bg-amber-100 py-4 text-lg font-bold text-amber-800 active:scale-95 disabled:opacity-40">↩ Devolución</button>
-              <button onClick={() => navigate(`/viajes/${viajeId}/clientes/${clienteId}/cobrar`)} className="min-h-14 rounded-2xl bg-blue-600 py-4 text-lg font-bold text-white active:scale-95">💵 Cobrar</button>
-            </div>
+          <div className="space-y-2 border-t border-gray-200 bg-white p-4">
+            {dev.items.length > 0 && enCurso && (
+              <button onClick={() => void dev.registrar().then((r) => r.texto && mostrar(r.texto, r.ok ? "ok" : "err"))} disabled={dev.registrando} className="min-h-14 w-full rounded-2xl bg-amber-500 text-lg font-bold text-white active:scale-95 disabled:opacity-50">
+                {dev.registrando ? "Registrando…" : `↩ Registrar devolución · ${formatCurrency(dev.valor.total)}`}
+              </button>
+            )}
+            <button onClick={() => navigate(`/viajes/${viajeId}/clientes/${clienteId}/cobrar`)} className="min-h-14 w-full rounded-2xl bg-blue-600 py-3 text-lg font-bold text-white active:scale-95">💵 Cobrar</button>
           </div>
         ) : undefined
       }
@@ -178,14 +208,29 @@ export function Cliente() {
       </div>
 
       <div className="space-y-4 p-4 pb-6">
+        <TarjetaDevoluciones dev={dev} registradas={devoluciones} onEditar={hojaDev.abrirArticulo} />
+
+        {/* Buscar o escanear un artículo para devolverlo; queda a la vista al bajar por el pedido */}
+        {enCurso && par && (
+          <div className="sticky top-0 z-10 -mx-4 bg-gray-50 px-4 py-2">
+            <input
+              type="search" aria-label="Buscar artículo para devolver" value={q} onChange={(e) => setQ(e.target.value)}
+              placeholder="🔍 Buscá o escaneá un artículo" className="min-h-14 w-full rounded-xl border-2 border-gray-300 bg-white px-4 text-lg focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+        )}
+        {encontrados && enCurso && (
+          <Resultados encontrados={encontrados} sinCatalogo={!articulos.length} onElegir={(a) => hojaDev.abrirArticulo(a.articulo_id, a.pedido_id)} />
+        )}
+
         {/* Artículos del pedido — deslizar a la izquierda para devolver */}
-        {pedido && (
+        {pedido && !encontrados && (
           <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
             <div className="flex items-center justify-between px-4 pb-2 pt-4">
               <h3 className="font-bold text-gray-700">Pedido #{pedido.numero}</h3>
-              {!esReadOnly && enCurso && <span className="text-xs text-gray-400">← deslizá para devolver</span>}
+              {dev.enCurso && <span className="text-sm text-gray-500">← deslizá para devolver</span>}
             </div>
-            <RenglonesPedido detalle={pedido.detalle} viajeId={viajeId} clienteId={clienteId} puedeDevolver={!esReadOnly && enCurso} />
+            <RenglonesPedido detalle={pedido.detalle} puedeDevolver={dev.enCurso} onDevolver={(it) => hojaDev.abrirArticulo(it.articulo_id, it.pedido_id || pedido.id)} />
             <div className="mx-4 mt-1 flex justify-between border-t py-3 text-sm font-bold">
               <span className="text-gray-700">Total pedido</span>
               <span>{formatCurrency(pedido.total)}</span>
@@ -193,10 +238,10 @@ export function Cliente() {
           </section>
         )}
 
-        {/* Saldo pendiente + devoluciones juntos; también lo que explica el saldo y no es de este viaje */}
-        {(comprobantes_pendientes.length > 0 || devoluciones.length > 0 || cobrosSinConfirmar.length > 0 || otrasDevoluciones.length > 0) && (
+        {/* Saldo pendiente; también lo que explica el saldo y no es de este viaje */}
+        {(comprobantes_pendientes.length > 0 || cobrosSinConfirmar.length > 0 || otrasDevoluciones.length > 0) && (
           <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-            <h3 className="mb-3 font-bold text-gray-700">Saldo y Devoluciones</h3>
+            <h3 className="mb-3 font-bold text-gray-700">Saldo</h3>
             <div className="space-y-2">
               {cobrosSinConfirmar.map((c) => (
                 <div key={c.id} className="flex items-center justify-between rounded-xl bg-sky-50 px-3 py-2 text-sm">
@@ -225,31 +270,12 @@ export function Cliente() {
                   <p className="font-bold text-red-600">−{formatCurrency(c.saldo_pendiente)}</p>
                 </div>
               ))}
-              {devoluciones.map((dev) => (
-                <div key={dev.id} className="flex items-center justify-between rounded-xl bg-green-50 px-3 py-2 text-sm">
-                  <div>
-                    <p className="font-medium text-green-800">↩ Devolución {dev.local ? "" : dev.numero_devolucion}</p>
-                    <RenglonesDevolucion renglones={dev.devoluciones_detalle} className="text-green-900" />
-                    {/* P2-31: lo devuelto de más en un presupuesto fue al respaldo "sistema viejo" */}
-                    {textoReparto(dev.devoluciones_detalle, data.comprobantes_ref).map((t) => (
-                      <p key={t} className="mt-1 rounded-lg bg-amber-100 px-2 py-1 text-sm font-medium text-amber-900">🕰 {t}</p>
-                    ))}
-                    {dev.local ? (
-                      <SinEnviar />
-                    ) : (
-                      <span className={`rounded-full px-2 py-0.5 text-xs ${dev.estado === "pendiente" ? "bg-amber-100 text-amber-700" : "bg-green-100 text-green-700"}`}>
-                        {dev.estado === "pendiente" ? "pendiente confirmación" : dev.estado === "descontada_sin_enviar" ? "descontada en un cobro sin enviar" : "confirmada"}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold text-green-600">+{formatCurrency(valorDeDevolucion(dev))}</p>
-                    {dev.valor_cobro !== undefined && Math.abs(dev.valor_cobro - dev.monto_total) > 0.005 && (
-                      <p className="text-[10px] text-green-700">bruto {formatCurrency(dev.monto_total)} · con el 10 % contado de la factura</p>
-                    )}
-                  </div>
+              {devoluciones.length > 0 && (
+                <div className="flex items-center justify-between text-sm">
+                  <p className="font-medium text-green-800">↩ Devoluciones de este viaje</p>
+                  <p className="font-bold text-green-600">+{formatCurrency(devoluciones.reduce((s, d) => s + valorDeDevolucion(d), 0))}</p>
                 </div>
-              ))}
+              )}
               {comprobantes_pendientes.length > 0 && devoluciones.length > 0 && (
                 <div className="flex justify-between border-t pt-2 text-sm font-bold">
                   <span className="text-gray-700">Neto a cobrar</span>
@@ -291,6 +317,7 @@ export function Cliente() {
       </div>
 
       {resultado.hojas}
+      <HojaDevolucion dev={dev} hoja={hojaDev} onListo={(t) => { setQ(""); mostrar(t) }} />
 
       <HojaConfirmar abierta={!!pagoAnular} onCerrar={anular.cerrar} titulo="¿Anular este cobro?" confirmar="Anular cobro" peligro ocupado={ocupado} onConfirmar={() => void confirmarAnulacion()}>
         {pagoAnular && (
@@ -303,5 +330,29 @@ export function Cliente() {
         )}
       </HojaConfirmar>
     </Pantalla>
+  )
+}
+
+const TITULO_GRUPO = { pedido: "📦 De este pedido", comprado: "🕰 Mercadería vieja: se la vendimos antes", catalogo: "🕰 Mercadería vieja: sin venta en el sistema" }
+
+/** Lo encontrado al buscar: primero lo de este pedido, después lo que compró antes, después todo lo demás. */
+function Resultados({ encontrados, sinCatalogo, onElegir }: { encontrados: Encontrado[]; sinCatalogo: boolean; onElegir: (a: Encontrado) => void }) {
+  if (!encontrados.length)
+    return <p className="rounded-2xl bg-white p-6 text-center text-base text-gray-600">{sinCatalogo ? "La lista de artículos todavía no se descargó en este equipo: por ahora solo se busca en lo que compró este cliente." : "No hay ningún artículo que coincida."}</p>
+  return (
+    <section aria-label="Artículos encontrados" className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+      {encontrados.map((a, i) => (
+        <div key={`${a.articulo_id}|${a.pedido_id}`}>
+          {encontrados[i - 1]?.grupo !== a.grupo && <p className={`px-4 py-2 text-sm font-bold ${a.grupo === "pedido" ? "bg-blue-50 text-blue-800" : "bg-amber-50 text-amber-900"}`}>{TITULO_GRUPO[a.grupo]}</p>}
+          <button onClick={() => onElegir(a)} className="flex min-h-14 w-full items-center gap-3 border-b border-gray-100 px-4 py-2 text-left active:bg-blue-50">
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-medium text-gray-800">{a.descripcion}</span>
+              <span className="block text-sm text-gray-500">{a.sku}{a.cantidad > 0 ? ` · lleva ${a.cantidad}` : ""}{a.baja ? " · ya no se vende" : ""}</span>
+            </span>
+            <span className="shrink-0 text-base font-bold text-amber-600">↩ Devolver</span>
+          </button>
+        </div>
+      ))}
+    </section>
   )
 }

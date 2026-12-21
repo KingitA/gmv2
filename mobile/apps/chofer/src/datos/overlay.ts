@@ -15,6 +15,7 @@ import type {
   BilleteraData, ClienteViajeRow, DineroHoja, MetodoPayload, OpCobrar, OpCobroAnular, OpDevolucion, OpFinalizar, OpGasto, OpIniciar, OpParada,
   OpRendirSueltos, PagoChofer, PagoHoja, ParadaHoja, ViajeDetalle,
 } from "../datasets"
+import { valuarDevolucion } from "./cuenta-cobro"
 import { SIN_VIAJE } from "../datasets"
 
 const r2 = (n: number) => redondear(n)
@@ -323,6 +324,7 @@ export function clienteVisible(c: ClienteViajeRow, ops: ItemOutbox[]): ClienteVi
   for (const { p } of de<OpDevolucion>(viv, "viaje.devolucion").filter((x) => x.p.viaje_id === c.viaje_id && x.p.cliente_id === c.cliente_id)) {
     if (out.devoluciones.some((d) => d.id === p.id)) continue
     const total = valorDevolucionLocal(p)
+    const { porRenglon } = valuarDevolucion(p.items, c.comprados ?? [], c.contexto_devolucion?.alicuota_iibb ?? 0)
     out.devoluciones = [
       {
         id: p.id,
@@ -335,7 +337,7 @@ export function clienteVisible(c: ClienteViajeRow, ops: ItemOutbox[]): ClienteVi
         // devolución es "neta" solo si TODOS sus renglones lo son; si es mixta se decide por renglón
         // (bonificado_contado en cada uno, revisión 27/10).
         aplica_10: p.items.length > 0 && p.items.every((i) => !!i.origen_comp?.bonificado_contado),
-        devoluciones_detalle: p.items.map((i, n) => ({ id: `${p.id}:${n}`, articulo_id: i.articulo_id, cantidad: i.cantidad, precio_venta_original: i.precio_venta_original, motivo: i.motivo, condicion: i.condicion, comprobante_venta_id: i.comprobante_venta_id ?? i.origen_comp?.comprobante_venta_id ?? null, bonificado_contado: !!i.origen_comp?.bonificado_contado, articulos: { sku: i.sku, descripcion: i.descripcion } })),
+        devoluciones_detalle: p.items.map((i, n) => ({ id: `${p.id}:${n}`, articulo_id: i.articulo_id, cantidad: i.cantidad, precio_venta_original: i.precio_venta_original, motivo: i.motivo, condicion: i.condicion, /* sin precio en el equipo: lo pone el servidor */ valor: Number(i.precio_venta_original) > 0 ? porRenglon[n] : undefined, comprobante_venta_id: i.comprobante_venta_id ?? i.origen_comp?.comprobante_venta_id ?? null, bonificado_contado: !!i.origen_comp?.bonificado_contado, articulos: { sku: i.sku, descripcion: i.descripcion } })),
       },
       ...out.devoluciones,
     ]

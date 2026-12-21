@@ -1,54 +1,54 @@
-// Devolución en curso de un cliente del viaje (sessionStorage): sobrevive al cambio de
-// ruta (deslizar un renglón del pedido en la ficha → pantalla de devolución) y a un
-// "atrás" accidental. No es plata todavía: recién al registrar entra al outbox.
+// Devoluciones cargadas y todavía sin registrar de un cliente del viaje. Viven en localStorage:
+// sobreviven a cambiar de pantalla y a que Android cierre la app. No es plata todavía: recién al
+// registrar entran al outbox. Las leen a la vez la ficha, el detalle de un pedido, el cobro y
+// "confirmar parada", por eso es un almacén con aviso de cambios y no el estado de una pantalla.
 
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useMemo, useSyncExternalStore } from "react"
 import type { ItemDevolucion } from "../datasets"
 
-export interface BorradorDevolucion {
-  items: ItemDevolucion[]
-}
-const VACIO: BorradorDevolucion = { items: [] }
-const clave = (viajeId: string, clienteId: string) => `gm.chofer.devolucion.${viajeId}:${clienteId}`
+/** Renglón cargado: `pedido_id` = el pedido del que vuelve (null = mercadería vieja). */
+export type ItemBorrador = ItemDevolucion & { pedido_id: string | null }
 
-export function leerBorrador(viajeId: string | undefined, clienteId: string | undefined): BorradorDevolucion {
-  if (!viajeId || !clienteId) return VACIO
+const PREFIJO = "gm.chofer.devolucion."
+const clave = (viajeId: string, clienteId: string) => `${PREFIJO}${viajeId}:${clienteId}`
+const oyentes = new Set<() => void>()
+
+/** Una línea por artículo y pedido de origen. */
+export const claveItem = (i: { articulo_id: string; pedido_id?: string | null }) => `${i.articulo_id}|${i.pedido_id || ""}`
+
+const crudo = (viajeId?: string, clienteId?: string): string => {
+  if (!viajeId || !clienteId) return ""
+  try { return localStorage.getItem(clave(viajeId, clienteId)) || "" } catch { return "" }
+}
+function interpretar(t: string): ItemBorrador[] {
   try {
-    const b = JSON.parse(sessionStorage.getItem(clave(viajeId, clienteId)) || "null") as BorradorDevolucion | null
-    return b && Array.isArray(b.items) ? { items: b.items } : VACIO
+    const b = JSON.parse(t || "null") as { items?: ItemBorrador[] } | null
+    return Array.isArray(b?.items) ? b.items : []
   } catch {
-    return VACIO
+    return []
   }
 }
 
-export function guardarBorrador(viajeId: string, clienteId: string, b: BorradorDevolucion | null) {
+export const leerBorrador = (viajeId?: string, clienteId?: string) => interpretar(crudo(viajeId, clienteId))
+
+export function guardarBorrador(viajeId: string, clienteId: string, items: ItemBorrador[]) {
   try {
-    if (!b || !b.items.length) sessionStorage.removeItem(clave(viajeId, clienteId))
-    else sessionStorage.setItem(clave(viajeId, clienteId), JSON.stringify(b))
+    if (items.length) localStorage.setItem(clave(viajeId, clienteId), JSON.stringify({ items }))
+    else localStorage.removeItem(clave(viajeId, clienteId))
   } catch { /* noop */ }
+  oyentes.forEach((f) => f())
 }
 
-/** Agrega un ítem (si no estaba) al borrador de ese cliente. Devuelve false si ya estaba. */
-export function agregarAlBorrador(viajeId: string, clienteId: string, item: ItemDevolucion): boolean {
-  const b = leerBorrador(viajeId, clienteId)
-  if (b.items.some((i) => i.articulo_id === item.articulo_id)) return false
-  guardarBorrador(viajeId, clienteId, { items: [...b.items, item] })
-  return true
-}
+const suscribir = (f: () => void) => { oyentes.add(f); return () => void oyentes.delete(f) }
 
 export function useBorradorDevolucion(viajeId: string | undefined, clienteId: string | undefined) {
-  const [borrador, setEstado] = useState<BorradorDevolucion>(() => leerBorrador(viajeId, clienteId))
-  const actual = useRef(borrador)
-  // Se persiste EN EL ACTO (no dentro del updater de React): si enseguida se cambia de
-  // ruta, el componente se desmonta y un updater diferido no llegaría a correr.
-  const setBorrador = useCallback(
-    (f: (prev: BorradorDevolucion) => BorradorDevolucion) => {
-      const next = f(actual.current)
-      actual.current = next
-      if (viajeId && clienteId) guardarBorrador(viajeId, clienteId, next)
-      setEstado(next)
+  const texto = useSyncExternalStore(suscribir, () => crudo(viajeId, clienteId))
+  const items = useMemo(() => interpretar(texto), [texto])
+  const setItems = useCallback(
+    (f: (prev: ItemBorrador[]) => ItemBorrador[]) => {
+      if (viajeId && clienteId) guardarBorrador(viajeId, clienteId, f(leerBorrador(viajeId, clienteId)))
     },
     [viajeId, clienteId],
   )
-  return [borrador, setBorrador] as const
+  return [items, setItems] as const
 }

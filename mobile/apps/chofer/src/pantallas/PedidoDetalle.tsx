@@ -1,8 +1,10 @@
 import { Hoja } from "@gm/core/ui"
 import { esEnCurso } from "../datasets"
 import { pdfPedido, usePdf } from "../datos/comprobantes-pdf"
+import { useDevolucionCliente } from "../datos/devolucion"
 import { useClienteViaje, useViaje } from "../datos/hooks"
 import { formatCurrency, formatDateAR } from "../ui"
+import { HojaDevolucion, useHojaDevolucion } from "./DevolucionHoja"
 import { RenglonesPedido } from "./RenglonesPedido"
 
 // Detalle de un pedido abierto desde el cobro (pedido de Juan, 03/11/2026): los renglones con
@@ -21,6 +23,8 @@ export function HojaPedido({ viajeId, clienteId, pedidoId, onCerrar, mostrar }: 
   const { cliente: data } = useClienteViaje(viajeId, clienteId)
   const { viaje } = useViaje(viajeId)
   const pdf = usePdf(mostrar)
+  const dev = useDevolucionCliente(viajeId, clienteId)
+  const hojaDev = useHojaDevolucion()
 
   const ped = data?.cobro?.pedidos.find((p) => p.id === pedidoId)
   const numero = ped?.numero_pedido ?? (data?.pedido?.id === pedidoId ? data.pedido.numero : "")
@@ -30,6 +34,7 @@ export function HojaPedido({ viajeId, clienteId, pedidoId, onCerrar, mostrar }: 
   const puedeDevolver = esEnCurso(viaje?.viaje.estado || data?.viaje_estado || "") && !!viaje?.paradas.some((p) => p.cliente_id === clienteId)
 
   return (
+    <>
     <Hoja abierta={!!pedidoId} onCerrar={onCerrar} titulo={numero ? `Pedido #${numero}` : "Pedido"}>
       <div className="space-y-3">
         <div className="flex items-center gap-3">
@@ -41,12 +46,14 @@ export function HojaPedido({ viajeId, clienteId, pedidoId, onCerrar, mostrar }: 
         <div className="-mx-4 border-y border-gray-100">
           {puedeDevolver && detalle?.length ? <p className="px-4 pt-2 text-right text-xs text-gray-400">← deslizá para devolver</p> : null}
           {detalle?.length ? (
-            <RenglonesPedido detalle={detalle} viajeId={viajeId} clienteId={clienteId} puedeDevolver={puedeDevolver} />
+            <RenglonesPedido detalle={detalle} puedeDevolver={puedeDevolver} onDevolver={(it) => hojaDev.abrirArticulo(it.articulo_id, pedidoId)} />
           ) : (
             <p className="p-4 text-center text-sm text-gray-500">{detalle ? "El pedido no tiene renglones." : "El detalle de este pedido no está en el equipo: actualizá con señal."}</p>
           )}
         </div>
       </div>
     </Hoja>
+    {pedidoId && <HojaDevolucion dev={dev} hoja={hojaDev} onListo={(t) => mostrar(t)} />}
+    </>
   )
 }

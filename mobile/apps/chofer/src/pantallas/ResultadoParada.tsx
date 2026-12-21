@@ -6,7 +6,9 @@ import { TEXTO_ANTICIPADO_SIN_COBRO, TEXTO_ENTREGA_BLOQUEADA } from "@gm/cobro"
 import { useNavigate } from "react-router"
 import type { OpParada } from "../datasets"
 import type { ParadaVista } from "../datos/overlay"
+import { leerBorrador } from "../datos/borrador-devolucion"
 import { useEncolar } from "../datos/hooks"
+import { AvisoSinRegistrar } from "./DevolucionHoja"
 import { Botones, ESTADO_PARADA, formatCurrency, HojaConfirmar, useOverlayDinamico } from "../ui"
 
 // "Confirmar parada" (resultado de la entrega) y "Reabrir parada". P2-35 (29/10): se usa desde la
@@ -71,6 +73,7 @@ export function useResultadoParada(viajeId: string, paradas: ParadaVista[], most
     const mCobro = unSoloTexto ? mEntrega : motivoCobro.trim()
     // #23: bloqueada sin cubrir lo exigido ⇒ solo "no entregado"
     if (p.entrega_bloqueada && estadoSel !== "no_entregado") return setAviso(TEXTO_ENTREGA_BLOQUEADA)
+    if (leerBorrador(viajeId, p.cliente_id).length) return setAviso("Hay una devolución sin registrar: registrala arriba, o entrá al cliente y quitala.")
     if (p.anticipado_bloqueado && estadoSel !== "no_entregado") return setAviso(TEXTO_ANTICIPADO_SIN_COBRO)
     if (["no_entregado", "entregado_parcial"].includes(estadoSel) && !mEntrega) return setAviso(unSoloTexto ? "Contá por qué no se entregó (por ejemplo: No pagó)" : "Contá por qué no se entregó todo")
     if (estadoSel === "solo_cobro" && p.pedidos.length) return setAviso("Esta parada tiene mercadería para entregar")
@@ -118,6 +121,7 @@ export function useResultadoParada(viajeId: string, paradas: ParadaVista[], most
       <Hoja abierta={!!paradaSel} onCerrar={hojaParada.cerrar} titulo={paradaSel ? `Confirmar parada · ${paradaSel.cliente_nombre}` : ""}>
         {paradaSel && (
           <div className="space-y-4">
+            <AvisoSinRegistrar viajeId={viajeId} clienteId={paradaSel.cliente_id} mostrar={(m, t) => { setAviso(t === "err" ? m : ""); if (t !== "err") mostrar(m, t) }} />
             {paradaSel.anticipado_bloqueado && !paradaSel.entrega_bloqueada && (
               <div className="rounded-xl border-2 border-red-500 bg-red-50 px-4 py-3 text-red-800">
                 <p className="text-lg font-bold">💳 {TEXTO_ANTICIPADO_SIN_COBRO}</p>
