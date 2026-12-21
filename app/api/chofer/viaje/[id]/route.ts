@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { NextRequest, NextResponse } from "next/server"
 import { requireAuth } from "@/lib/auth"
 import { esTripulante, HEADER_SIN_INICIAR, iniciarViajeSiDespachado } from "@/lib/viajes/chofer"
+import { MOTIVO_QUITADA } from "@/lib/viajes/devolucion-editar"
 import { armarHojaRuta } from "@/lib/viajes/hoja-ruta"
 
 // GET /api/chofer/viaje/[id]
@@ -64,10 +65,12 @@ export async function GET(
       .in("estado", ["pendiente_rendicion", "pendiente", "confirmado"]) // "pendiente" = transferencia de la calle a confirmar en /caja (#35)
 
     // Devoluciones pendientes de este viaje
-    const { data: devolucionesViaje } = await supabase
+    const { data: devolucionesTodas } = await supabase
       .from("devoluciones")
-      .select("id, cliente_id, monto_total, estado, numero_devolucion, devoluciones_detalle(cantidad, estado_renglon, articulos(sku, descripcion))")
+      .select("id, cliente_id, monto_total, estado, numero_devolucion, motivo_rechazo, devoluciones_detalle(cantidad, estado_renglon, articulos(sku, descripcion))")
       .eq("viaje_id", id)
+    // Las que el chofer quitó enteras (lib/viajes/devolucion-editar.ts) no se muestran
+    const devolucionesViaje = (devolucionesTodas || []).filter((d: any) => d.motivo_rechazo !== MOTIVO_QUITADA)
 
     // Cómo se rindió (app → Mis viajes → un viaje anterior). Las devueltas al cobrador no cuentan.
     const { data: rendicionesViaje } = await supabase

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { creditosAplicadosA, ESTADOS_DEVOLUCION_EN_PROCESO, getSaldosCliente, saldoDeParada } from "@/lib/cuenta-corriente/saldo"
 import { valorarDevoluciones } from "@/lib/cobranzas/valorar-devoluciones"
+import { MOTIVO_QUITADA } from "./devolucion-editar"
 import { valorPorRenglon } from "./valor-renglon"
 import { enCobroPorComprobante } from "@/lib/cobranzas/en-cobro"
 import { bonificacionPendientePorComprobante } from "@/lib/cobranzas/bonif-pendiente"
@@ -122,10 +123,10 @@ export async function cargarClienteViaje(supabase: SupabaseClient, viajeId: stri
     .in("estado", ["pendiente_rendicion", "pendiente", "confirmado"]) // "pendiente" = transferencia de la calle a confirmar en /caja (#35)
 
   // Devoluciones registradas en este viaje para este cliente
-  const { data: devoluciones } = await supabase
+  const { data: devolucionesTodas } = await supabase
     .from("devoluciones")
     .select(`
-      id, numero_devolucion, monto_total, estado,
+      id, numero_devolucion, monto_total, estado, pedido_id, motivo_rechazo,
       devoluciones_detalle(
         id, articulo_id, cantidad, precio_venta_original, motivo, es_vendible, condicion, comprobante_venta_id, estado_renglon,
         articulos(sku, descripcion)
@@ -133,6 +134,8 @@ export async function cargarClienteViaje(supabase: SupabaseClient, viajeId: stri
     `)
     .eq("viaje_id", viajeId)
     .eq("cliente_id", clienteId)
+  // Las que el chofer quitó enteras (devolucion-editar.ts) no se muestran
+  const devoluciones = (devolucionesTodas || []).filter((d: any) => d.motivo_rechazo !== MOTIVO_QUITADA)
 
   // Lo que explica el saldo y no es de este viaje (pedido del dueño, 21/10/2026: el chofer no podía
   // reconciliar "saldo anterior" con lo que veía): cobros sin confirmar de oficina/vendedor/otro

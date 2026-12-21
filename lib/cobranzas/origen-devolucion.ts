@@ -441,7 +441,8 @@ export async function prepararRenglonesDevolucion<T extends { articulo_id: strin
   supabase: SupabaseClient,
   clienteId: string,
   items: T[],
-  opts: { pedidoId?: string | null } = {},
+  /** excluirDevolucionId: al corregir una devolución ya guardada, lo suyo no cuenta como "ya devuelto" */
+  opts: { pedidoId?: string | null; excluirDevolucionId?: string | null } = {},
 ): Promise<Array<T & { precio_venta_original: number; comprobante_venta_id: string | null }>> {
   if (!items.length) return []
   const { origenes } = await resolverOrigenesDevolucion(supabase, clienteId, items.map((i) => i.articulo_id), opts)
@@ -480,6 +481,7 @@ export async function prepararRenglonesDevolucion<T extends { articulo_id: strin
     supabase,
     [...new Set(candidatos.map((x) => x.comprobante_venta_id as string))],
     [...new Set(candidatos.map((x) => x.articulo_id))],
+    { excluirDevolucionId: opts.excluirDevolucionId },
   )
   const disponible = new Map<string, number>()
   for (const [k, v] of vendido) disponible.set(k, v - (yaDevuelto.get(k) ?? 0))

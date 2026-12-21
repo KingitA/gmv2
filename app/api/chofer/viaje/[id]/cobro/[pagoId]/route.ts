@@ -7,6 +7,7 @@ import { ErrorReglaCobranza, mensajeParaUsuario } from "@/lib/cobranzas/errores"
 import { compensarBilleteraLegada } from "@/lib/cobranzas/billetera-chofer"
 import { efectoAnulacionEnParada } from "@/lib/cobranzas/reglas-cobro"
 import { armarHojaRuta } from "@/lib/viajes/hoja-ruta"
+import { MENSAJE_PARADA_REABIERTA, reabrirParadaSiNoCumple } from "@/lib/viajes/reabrir-parada"
 
 /**
  * DELETE /api/chofer/viaje/[id]/cobro/[pagoId]
@@ -100,33 +101,9 @@ export async function DELETE(
     }
 
     // R4: sin este cobro la parada bloqueada no cumple → vuelve a pendiente
-    let paradaReabierta = false
-    if (antes && enCurso) {
-      try {
-        const despues = paradaDe(await armarHojaRuta(supabase, viajeId))
-        if (despues && efectoAnulacionEnParada({
-          estado: despues.estado,
-          bloqueada: despues.bloquear_entrega,
-          minimoExigido: despues.minimo_exigido,
-          cobradoSin: despues.cobrado,
-          descuentos: despues.descuentos_cobro,
-          viajeEnCurso: true,
-        }) === "reabrir") {
-          const { error: reErr } = await supabase
-            .from("viajes_paradas")
-            .update({ estado: "pendiente", bultos_entregados: null, motivo_no_cobro: null, motivo_no_entrega: null, resuelto_at: null, resuelto_por: null })
-            .eq("id", despues.id)
-            .eq("viaje_id", viajeId)
-            .in("estado", ["entregado", "solo_cobro"])
-          if (reErr) console.error("[chofer/cobro] no se pudo reabrir la parada:", reErr.message)
-          else paradaReabierta = true
-        }
-      } catch (e: any) {
-        console.error("[chofer/cobro] reabrir parada:", e?.message)
-      }
-    }
+    const paradaReabierta = antes && enCurso ? await reabrirParadaSiNoCumple(supabase, viajeId, pago.cliente_id) : false
 
-    return NextResponse.json({ success: true, ...(paradaReabierta ? { parada_reabierta: true, mensaje: "La parada era \"NO ENTREGAR SIN COBRAR\": volvió a pendiente. Cobrá de nuevo o marcá \"no entregado\"." } : {}) })
+    return NextResponse.json({ success: true, ...(paradaReabierta ? { parada_reabierta: true, mensaje: MENSAJE_PARADA_REABIERTA } : {}) })
   } catch (error: any) {
     console.error("[chofer/cobro] DELETE error:", error)
     // Regla de negocio de la RPC: respuesta DEFINITIVA (422), no 500. Si no, la app

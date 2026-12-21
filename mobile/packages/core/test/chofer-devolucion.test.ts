@@ -4,9 +4,10 @@ import type { ItemOutbox } from "../src/db/idb"
 import { claveItem, type ItemBorrador } from "../../../apps/chofer/src/datos/borrador-devolucion"
 import { buscarDevolucion, indiceDevolucion, porCodigo, renglonesDelPedido } from "../../../apps/chofer/src/datos/buscar-devolucion"
 import { valorEstimadoDevolucion, valuarDevolucion } from "../../../apps/chofer/src/datos/cuenta-cobro"
-import { agruparPorPedido, lineasDeDevolucion, valuarBorrador } from "../../../apps/chofer/src/datos/devolucion"
-import { clienteVisible } from "../../../apps/chofer/src/datos/overlay"
-import type { Articulo, ClienteViajeRow, Comprado, DetallePedido } from "../../../apps/chofer/src/datasets"
+import { agruparPorPedido, devueltoSinEnviar, lineasDeDevolucion, renglonRegistrado, trabaParaCorregir, valuarBorrador } from "../../../apps/chofer/src/datos/devolucion"
+import { topeDevolucion } from "../../../apps/chofer/src/datos/devolucion-tope"
+import { clienteVisible, viajeVisible } from "../../../apps/chofer/src/datos/overlay"
+import type { Articulo, ClienteViajeRow, Comprado, DetallePedido, DevolucionRow, OpDevolucionEditar, ViajeDetalle } from "../../../apps/chofer/src/datasets"
 
 // App Chofer — devolver desde el pedido (Juan, 21/12/2026): modal por artículo, búsqueda por texto o
 // escaneo (este pedido → lo que compró → toda la tabla) y las devoluciones en una línea por artículo.
@@ -86,6 +87,69 @@ describe("Total a descontar por línea", () => {
     const fila = { viaje_id: "v", cliente_id: "c", devoluciones: [], pagos_registrados: [], comprobantes_pendientes: [], comprados: [], contexto_devolucion: null, pedido: null, resumen: { total_devuelto: 0, total_a_cobrar: 1000, total_cobrado: 0 }, cobro: { comprobantes: [], pedidos: [] } } as unknown as ClienteViajeRow
     const c = clienteVisible(fila, [op])
     expect(c.resumen).toMatchObject({ total_devuelto: 242, total_a_cobrar: 758 })
-    expect(lineasDeDevolucion(c.devoluciones[0]!)).toEqual([{ clave: "a|false", descripcion: "a", cantidad: 2, valor: 242, rechazado: false }])
+    expect(lineasDeDevolucion(c.devoluciones[0]!)).toEqual([{ clave: "a|false", articulo_id: "a", descripcion: "a", cantidad: 2, valor: 242, rechazado: false }])
+  })
+})
+
+describe("Corregir una devolución ya registrada (viaje abierto)", () => {
+  let seq = 0
+  const op = (tipo: string, payload: unknown, estado: ItemOutbox["estado"] = "pendiente"): ItemOutbox => ({ key: `k${++seq}`, seq, tipo, capturadoAt: "2026-12-21T12:00:00Z", estado, intentos: 0, proximoIntentoAt: 0, error: null, resultado: null, enviadoAt: null, usuarioId: "yo", etiqueta: null, payload })
+  const reg = (articulo_id: string, cantidad: number, valor: number) => ({ id: `r${articulo_id}`, articulo_id, cantidad, precio_venta_original: 100, motivo: "otro", condicion: "vendible", valor, comprobante_venta_id: "fa1", articulos: { sku: null, descripcion: articulo_id } })
+  const dev = (extra: Partial<DevolucionRow> = {}): DevolucionRow => ({ id: "d", numero_devolucion: "DEV-00001", estado: "pendiente", pedido_id: "p1", monto_total: 500, valor_cobro: 605, devoluciones_detalle: [reg("a", 3, 363), reg("b", 2, 242)], ...extra })
+  const ficha = (devoluciones: DevolucionRow[], total = 605) => ({ viaje_id: "v", cliente_id: "c", devoluciones, pagos_registrados: [], comprobantes_pendientes: [], comprados: [], contexto_devolucion: null, pedido: null, resumen: { total_devuelto: total, total_a_cobrar: 1000 - total, total_cobrado: 0 }, cobro: { comprobantes: [], pedidos: [] } }) as unknown as ClienteViajeRow
+  const editar = (articulo_id: string, cantidad: number | null, antes: number, valor_antes: number): OpDevolucionEditar => ({
+    viaje_id: "v", cliente_id: "c", devolucion_id: "d", articulo_id, item: cantidad === null ? null : item(articulo_id, cantidad, "p1"),
+    antes: [{ articulo_id, cantidad: antes, comprobante_venta_id: "fa1" }], valor_antes, valor_despues: (cantidad ?? 0) * 121,
+  })
+
+  it("cambiar la cantidad: la línea queda en su lugar y los totales se mueven por la diferencia", () => {
+    const c = clienteVisible(ficha([dev()]), [op("viaje.devolucion_editar", editar("a", 1, 3, 363))])
+    expect(lineasDeDevolucion(c.devoluciones[0]!).map((l) => [l.articulo_id, l.cantidad, l.valor])).toEqual([["a", 1, 121], ["b", 2, 242]])
+    expect(c.devoluciones[0]).toMatchObject({ valor_cobro: 363, editada: true })
+    expect(c.resumen).toMatchObject({ total_devuelto: 363, total_a_cobrar: 637 })
+  })
+  it("quitar un artículo y después el último: la devolución desaparece y no descuenta nada", () => {
+    const una = [op("viaje.devolucion_editar", editar("a", null, 3, 363))]
+    expect(clienteVisible(ficha([dev()]), una).resumen.total_devuelto).toBe(242)
+    const c = clienteVisible(ficha([dev()]), [...una, op("viaje.devolucion_editar", editar("b", null, 2, 242))])
+    expect(c.devoluciones).toEqual([])
+    expect(c.resumen).toMatchObject({ total_devuelto: 0, total_a_cobrar: 1000 })
+  })
+  it("si la réplica ya trae el cambio (el servidor contestó y la operación sigue en la cola), no lo cuenta dos veces", () => {
+    const c = clienteVisible(ficha([dev({ valor_cobro: 363, devoluciones_detalle: [reg("a", 1, 121), reg("b", 2, 242)] })], 363), [op("viaje.devolucion_editar", editar("a", 1, 3, 363))])
+    expect(c.resumen.total_devuelto).toBe(363)
+    expect(clienteVisible(ficha([], 0), [op("viaje.devolucion_editar", editar("a", null, 3, 363))]).resumen.total_devuelto).toBe(0)
+  })
+  it("registrada y corregida sin señal; si el alta fue rechazada, la corrección no vale", () => {
+    const alta = { viaje_id: "v", id: "d", cliente_id: "c", pedido_id: "p1", items: [item("a", 3, "p1")], valor_estimado: 363 }
+    const c = clienteVisible(ficha([], 0), [op("viaje.devolucion", alta), op("viaje.devolucion_editar", editar("a", 1, 3, 363))])
+    expect(c.resumen.total_devuelto).toBe(121)
+    const v = { id: "v", viaje: { id: "v", estado: "en_curso" }, dinero: null, paradas: [{ id: "pa", cliente_id: "c", pagos: [], cobrado: 0, devuelto: 0, total_a_cobrar: 1000, minimo_exigido: 0, estado: "pendiente", pedidos: [] }] } as unknown as ViajeDetalle
+    expect(viajeVisible(v, [op("viaje.devolucion", alta, "rechazado"), op("viaje.devolucion_editar", editar("a", 1, 3, 363))]).paradas[0]).toMatchObject({ devuelto: 0, total_a_cobrar: 1000 })
+    expect(viajeVisible(v, [op("viaje.devolucion", alta), op("viaje.devolucion_editar", editar("a", 1, 3, 363))]).paradas[0]).toMatchObject({ devuelto: 121, total_a_cobrar: 879 })
+  })
+  it("parada NO ENTREGAR SIN COBRAR cubierta por la devolución: al quitarla vuelve a pendiente", () => {
+    const v = { id: "v", viaje: { id: "v", estado: "en_curso" }, dinero: null, paradas: [{ id: "pa", cliente_id: "c", pagos: [], cobrado: 637, devuelto: 363, total_a_cobrar: 637, minimo_exigido: 637, bloquear_entrega: true, estado: "entregado", pedidos: [] }] } as unknown as ViajeDetalle
+    expect(viajeVisible(v, [op("viaje.devolucion_editar", editar("a", null, 3, 363))]).paradas[0]).toMatchObject({ estado: "pendiente", minimo_exigido: 1000, reabiertaPorAnulacion: true })
+    expect(viajeVisible(v, [op("viaje.devolucion_editar", editar("a", 4, 3, 363))]).paradas[0]!.estado).toBe("entregado")
+  })
+  it("cuándo no se puede: descontada en un cobro, revisada por depósito o viaje cerrado", () => {
+    expect(trabaParaCorregir(dev(), true)).toBeNull()
+    expect(trabaParaCorregir(dev(), false)).toMatch(/viaje/)
+    expect(trabaParaCorregir(dev({ valor_descontado: 605 }), true)).toMatch(/anulá ese cobro/)
+    expect(trabaParaCorregir(dev({ estado: "confirmado" }), true)).toMatch(/Depósito/)
+  })
+  it("cargada Y cobrada sin señal: queda descontada (ni se corrige ni se descuenta en otro cobro)", () => {
+    const alta = { viaje_id: "v", id: "d", cliente_id: "c", pedido_id: "p1", items: [item("a", 3, "p1")], valor_estimado: 363 }
+    const cobro = { viaje_id: "v", cliente_id: "c", monto_total: 100, metodos: [{ tipo: "efectivo", monto: 100 }], imputaciones: [], devolucion_ids: ["d"] }
+    const c = clienteVisible(ficha([], 0), [op("viaje.devolucion", alta), op("viaje.cobrar", cobro)])
+    expect(trabaParaCorregir(c.devoluciones[0]!, true)).toMatch(/anulá ese cobro/)
+  })
+  it("tope al corregir: lo propio no cuenta como ya devuelto, y lo corregido sin enviar tampoco dos veces", () => {
+    const devolvible = [{ comprobante_venta_id: "fa1", articulo_id: "a", vendido: 6, devuelto: 3 }]
+    const ops = [op("viaje.devolucion_editar", editar("a", 5, 3, 363))]
+    expect(topeDevolucion(devolvible, item("a", 1, "p1"), devueltoSinEnviar(ops, "c"))).toMatchObject({ devuelto: 5, maximo: 1 })
+    expect(renglonRegistrado(dev(), "a")).toMatchObject({ cantidad: 3, motivo: "otro", condicion: "vendible" })
+    expect(renglonRegistrado(dev(), "zz")).toBeNull()
   })
 })

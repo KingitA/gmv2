@@ -88,35 +88,47 @@ export async function POST(
       0
     )
 
-    // Número correlativo de devolución
-    const { count } = await supabase
+    // Número correlativo: el último + 1, con reintentos si otra alta tomó el mismo (= alta del
+    // vendedor). Contar filas chocaba contra el UNIQUE cuando la oficina había borrado alguna.
+    const { data: ultimo } = await supabase
       .from("devoluciones")
-      .select("*", { count: "exact", head: true })
-
-    const numeroDevolucion = `DEV-${String((count || 0) + 1).padStart(5, "0")}`
-
-    const { data: devolucion, error: devError } = await supabase
-      .from("devoluciones")
-      .insert({
-        ...(idEquipo ? { id: idEquipo } : {}),
-        numero_devolucion: numeroDevolucion,
-        cliente_id,
-        vendedor_id: null,
-        creado_por: auth.user.id,
-        pedido_id: pedido_id || null,
-        viaje_id: viajeId,
-        retira_viajante: true,
-        observaciones,
-        estado: "pendiente",
-        monto_total: montoTotal,
-      })
-      .select()
-      .single()
-
-    if (devError) throw devError
+      .select("numero_devolucion")
+      .like("numero_devolucion", "DEV-%")
+      .order("numero_devolucion", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    let proximo = (parseInt(String(ultimo?.numero_devolucion || "DEV-0").replace(/\D/g, ""), 10) || 0) + 1
+    let numeroDevolucion = ""
+    let devolucion: { id: string } | null = null
+    let devError: any = null
+    for (let intento = 0; intento < 5 && !devolucion; intento++, proximo++) {
+      numeroDevolucion = `DEV-${String(proximo).padStart(5, "0")}`
+      const r = await supabase
+        .from("devoluciones")
+        .insert({
+          ...(idEquipo ? { id: idEquipo } : {}),
+          numero_devolucion: numeroDevolucion,
+          cliente_id,
+          vendedor_id: null,
+          creado_por: auth.user.id,
+          pedido_id: pedido_id || null,
+          viaje_id: viajeId,
+          retira_viajante: true,
+          observaciones,
+          estado: "pendiente",
+          monto_total: montoTotal,
+        })
+        .select("id")
+        .single()
+      devolucion = r.data
+      devError = r.error
+      if (devError && devError.code !== "23505") throw devError
+    }
+    if (!devolucion) throw devError
+    const devolucionId = devolucion.id
 
     const itemsInsert = items.map((item: any) => ({
-      devolucion_id: devolucion.id,
+      devolucion_id: devolucionId,
       articulo_id: item.articulo_id,
       cantidad: Number(item.cantidad),
       precio_venta_original: Number(item.precio_venta_original),

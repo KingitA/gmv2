@@ -42,7 +42,7 @@ export function Cliente() {
   const pdf = usePdf(mostrar)
   const resultado = useResultadoParada(viajeId, viaje?.paradas ?? [], mostrar)
   const dev = useDevolucionCliente(viajeId, clienteId)
-  const hojaDev = useHojaDevolucion()
+  const hojaDev = useHojaDevolucion(dev)
   const { filas: articulos } = useArticulos()
   const [sp] = useSearchParams()
   const { valor: q, cambiar: setQ, restaurar } = useCampoSinRafaga("")
@@ -208,7 +208,7 @@ export function Cliente() {
       </div>
 
       <div className="space-y-4 p-4 pb-6">
-        <TarjetaDevoluciones dev={dev} registradas={devoluciones} onEditar={hojaDev.abrirArticulo} />
+        <TarjetaDevoluciones dev={dev} registradas={devoluciones} hoja={hojaDev} mostrar={mostrar} />
 
         {/* Buscar o escanear un artículo para devolverlo; queda a la vista al bajar por el pedido */}
         {enCurso && par && (

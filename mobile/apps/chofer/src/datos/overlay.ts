@@ -12,10 +12,10 @@ import { anticipadoSinCobro, cobroCumple, efectoAnulacionEnParada } from "@gm/co
 import { redondear } from "@gm/formato"
 import { claveDelCliente, montoDelPrincipal, repartirMetodos } from "@gm/cobro/conjunto"
 import type {
-  BilleteraData, ClienteViajeRow, DineroHoja, MetodoPayload, OpCobrar, OpCobroAnular, OpDevolucion, OpFinalizar, OpGasto, OpIniciar, OpParada,
+  BilleteraData, ClienteViajeRow, DevolucionRow, DineroHoja, MetodoPayload, OpCobrar, OpCobroAnular, OpDevolucion, OpDevolucionEditar, OpFinalizar, OpGasto, OpIniciar, OpParada,
   OpRendirSueltos, PagoChofer, PagoHoja, ParadaHoja, ViajeDetalle,
 } from "../datasets"
-import { valuarDevolucion } from "./cuenta-cobro"
+import { valorDeDevolucion, valuarDevolucion } from "./cuenta-cobro"
 import { SIN_VIAJE } from "../datasets"
 
 const r2 = (n: number) => redondear(n)
@@ -29,6 +29,35 @@ export const keyDeIdLocal = (id: string) => id.slice("local:".length)
 /** Lo que descuenta una devolución cargada acá: su valor con la regla única (lo manda la pantalla); el bruto solo si la operación es de una APK anterior. */
 const valorDevolucionLocal = (p: OpDevolucion) =>
   p.valor_estimado != null ? r2(Number(p.valor_estimado)) : r2(p.items.reduce((s, i) => s + Number(i.cantidad) * Number(i.precio_venta_original), 0))
+
+/** Correcciones de devoluciones todavía sin enviar, en orden. Si el alta fue rechazada, su corrección no vale nada. */
+function edicionesDevolucion(ops: ItemOutbox[], viajeId: string) {
+  const rechazadas = new Set(de<OpDevolucion>(ops.filter((o) => o.estado === "rechazado"), "viaje.devolucion").map((x) => x.p.id))
+  return de<OpDevolucionEditar>(vivas(ops), "viaje.devolucion_editar").filter((x) => x.p.viaje_id === viajeId && !rechazadas.has(x.p.devolucion_id))
+}
+
+/** Una devolución con un artículo cambiado o quitado; null = no le queda ninguno. Es absoluto: si la réplica ya trae el cambio, no mueve nada. */
+export function devolucionEditada(d: DevolucionRow, p: OpDevolucionEditar): { d: DevolucionRow | null; delta: number } {
+  const detalle = d.devoluciones_detalle ?? []
+  const suyos = detalle.filter((x) => x.articulo_id === p.articulo_id && x.estado_renglon !== "rechazado")
+  const antes = suyos.length && suyos.every((x) => x.valor !== undefined) ? r2(suyos.reduce((s, x) => s + x.valor!, 0)) : suyos.length ? p.valor_antes : 0
+  const i = p.item
+  const nuevo = i && {
+    id: `${d.id}:${p.articulo_id}`, articulo_id: i.articulo_id, cantidad: i.cantidad, precio_venta_original: i.precio_venta_original, motivo: i.motivo, condicion: i.condicion,
+    valor: Number(i.precio_venta_original) > 0 ? p.valor_despues : undefined,
+    comprobante_venta_id: i.comprobante_venta_id ?? i.origen_comp?.comprobante_venta_id ?? null, bonificado_contado: !!i.origen_comp?.bonificado_contado, articulos: { sku: i.sku, descripcion: i.descripcion },
+  }
+  // El renglón corregido queda en su lugar de la lista
+  const lugar = detalle.findIndex((x) => suyos.includes(x))
+  const resto = detalle.filter((x) => !suyos.includes(x))
+  if (nuevo) resto.splice(lugar < 0 ? resto.length : lugar, 0, nuevo)
+  const delta = r2((i ? p.valor_despues : 0) - antes)
+  if (!resto.length) return { d: null, delta: r2(-valorDeDevolucion(d)) }
+  return {
+    delta,
+    d: { ...d, devoluciones_detalle: resto, editada: true, monto_total: r2(resto.reduce((s, x) => s + Number(x.cantidad) * Number(x.precio_venta_original), 0)), valor_cobro: r2(Math.max(0, valorDeDevolucion(d) + delta)) },
+  }
+}
 
 /** Cheque en papel (el echeq es digital, como la transferencia: no está en la mano ni se rinde). */
 const esPapel = (m: MetodoPayload) => m.tipo === "cheque" && m.color_cheque !== "ECHEQ" && !m.es_echeq
@@ -191,6 +220,18 @@ export function viajeVisible(v: ViajeDetalle, ops: ItemOutbox[]): ViajeVista {
     }
   }
 
+  // Devoluciones corregidas: solo la diferencia
+  for (const { p } of edicionesDevolucion(ops, v.id)) {
+    sinEnviar.devoluciones++
+    const par = porCliente.get(p.cliente_id)
+    if (!par) continue
+    const delta = r2(p.valor_despues - p.valor_antes)
+    par.devuelto = r2(Math.max(0, par.devuelto + delta))
+    par.total_a_cobrar = r2(par.total_a_cobrar - delta)
+    // Lo exigido viene NETO de lo devuelto: si baja la devolución, vuelve a subir
+    if (par.minimo_exigido > 0) par.minimo_exigido = r2(Math.max(0, par.minimo_exigido - delta))
+  }
+
   // Resultado de paradas (valor absoluto: la última manda)
   for (const { op, p } of de<OpParada>(viv, "viaje.parada").filter((x) => x.p.viaje_id === v.id)) {
     sinEnviar.paradas++
@@ -212,7 +253,9 @@ export function viajeVisible(v: ViajeDetalle, ops: ItemOutbox[]): ViajeVista {
   // COBRAR" la deja sin cubrir lo exigido ⇒ con el viaje en curso vuelve a PENDIENTE (cobrar de
   // nuevo o "no entregado"). Un resultado de parada posterior a la anulación manda.
   const viajeEnCurso = ["despachado", "en_curso"].includes(v.viaje.estado)
-  for (const { op, p } of de<OpCobroAnular>(viv, "viaje.cobro_anular").filter((x) => x.p.viaje_id === v.id)) {
+  // Lo mismo si se achicó o quitó una devolución que lo cubría.
+  const queDescubren = [...de<OpCobroAnular>(viv, "viaje.cobro_anular").filter((x) => x.p.viaje_id === v.id), ...edicionesDevolucion(ops, v.id).filter((x) => x.p.valor_despues < x.p.valor_antes)]
+  for (const { op, p } of queDescubren) {
     const par = porCliente.get(p.cliente_id)
     if (!par || !viajeEnCurso) continue
     if (viv.some((o) => o.tipo === "viaje.parada" && o.seq > op.seq && (o.payload as OpParada).parada_id === par.id)) continue
@@ -290,6 +333,7 @@ export function clienteVisible(c: ClienteViajeRow, ops: ItemOutbox[]): ClienteVi
   }
 
   const clavesServidor = c.pagos_registrados.map((x) => x.idempotency_key)
+  const descontadas = new Set<string>()
   for (const { op, p } of cobrosDelViaje(ops, c.viaje_id)) {
     if (yaEnReplica(op, p, clavesServidor)) continue // la ficha ya trae el pago del servidor
     const propio = p.cliente_id === c.cliente_id
@@ -309,8 +353,7 @@ export function clienteVisible(c: ClienteViajeRow, ops: ItemOutbox[]): ClienteVi
       const anticipados = new Set(seleccion.pedidos_contado || [])
       out.cobro.pedidos = out.cobro.pedidos.map((k) => (anticipados.has(k.id) ? { ...k, pago_contado_10: true, anticipo_pago_id: k.anticipo_pago_id || idLocal(op.key) } : k))
       // Devoluciones descontadas en el cobro dejan de estar pendientes de descuento
-      const dev = new Set(seleccion.devolucion_ids || [])
-      out.devoluciones = out.devoluciones.map((d) => (dev.has(d.id) ? { ...d, estado: "descontada_sin_enviar" } : d))
+      for (const id of seleccion.devolucion_ids || []) descontadas.add(id)
     }
   }
 
@@ -344,6 +387,17 @@ export function clienteVisible(c: ClienteViajeRow, ops: ItemOutbox[]): ClienteVi
     out.resumen.total_devuelto = r2(out.resumen.total_devuelto + total)
     out.resumen.total_a_cobrar = r2(out.resumen.total_a_cobrar - total)
   }
+
+  for (const { p } of edicionesDevolucion(ops, c.viaje_id).filter((x) => x.p.cliente_id === c.cliente_id)) {
+    const d = out.devoluciones.find((x) => x.id === p.devolucion_id)
+    if (!d) continue // la réplica ya no la trae
+    const r = devolucionEditada(d, p)
+    out.devoluciones = out.devoluciones.flatMap((x) => (x !== d ? [x] : r.d ? [r.d] : []))
+    out.resumen.total_devuelto = r2(out.resumen.total_devuelto + r.delta)
+    out.resumen.total_a_cobrar = r2(out.resumen.total_a_cobrar - r.delta)
+  }
+  // Después de las altas locales: una devolución cargada y cobrada sin señal tampoco se descuenta dos veces
+  out.devoluciones = out.devoluciones.map((d) => (descontadas.has(d.id) ? { ...d, estado: "descontada_sin_enviar" } : d))
 
   out.resumen.ya_cobrado = out.resumen.total_cobrado > 0
   return out

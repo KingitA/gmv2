@@ -17,6 +17,7 @@ import { POST as cobroSinViajePOST } from "@/app/api/chofer/cobro/route"
 import { DELETE as cobroSinViajeDELETE } from "@/app/api/chofer/cobro/[pagoId]/route"
 import { POST as rendirPOST } from "@/app/api/chofer/rendir/route"
 import { POST as devolucionPOST } from "@/app/api/chofer/viaje/[id]/devolucion/route"
+import { PATCH as devolucionPATCH } from "@/app/api/chofer/viaje/[id]/devolucion/[devolucionId]/route"
 import { PATCH as paradaPATCH } from "@/app/api/chofer/viaje/[id]/parada/route"
 import { POST as finalizarPOST } from "@/app/api/chofer/viaje/[id]/finalizar/route"
 import { POST as gastoPOST } from "@/app/api/chofer/billetera/gasto/route"
@@ -184,6 +185,22 @@ const viajeDevolucion: HandlerDef<Record<string, any>> = {
   },
 }
 
+/**
+ * Cambiar o quitar un artículo de una devolución ya registrada (21/12/2026). El cambio es ABSOLUTO
+ * (item = cómo queda, null = no va más): reenviarlo es inocuo. Va después del alta en la cola (O3).
+ */
+const viajeDevolucionEditar: HandlerDef<{ viaje_id: string; cliente_id: string; devolucion_id: string; articulo_id: string; item: Record<string, any> | null }> = {
+  tipo: "viaje.devolucion_editar",
+  roles: ROLES,
+  validar: (p) =>
+    esUuid(p?.viaje_id) && esUuid(p?.cliente_id) && esUuid(p?.devolucion_id) && esUuid(p?.articulo_id) && (p.item === null || Number(p.item?.cantidad) > 0) ? null : "Corrección de devolución incompleta",
+  async aplicar(ctx, m) {
+    const { viaje_id, cliente_id, devolucion_id, articulo_id, item } = m.payload
+    const r = await llamarRuta(devolucionPATCH, ctx, { ruta: `/api/chofer/viaje/${viaje_id}/devolucion/${devolucion_id}`, method: "PATCH", params: { id: viaje_id, devolucionId: devolucion_id }, body: { articulo_id, item } })
+    return { ...r, replica: await parches(() => parcheViaje(ctx, viaje_id), () => parcheClientes(ctx, viaje_id, [cliente_id])) }
+  },
+}
+
 /** Gasto del viaje (RPC viaje_gasto_registrar: idempotente por clave). Sin viaje: solo billetera. */
 const viajeGasto: HandlerDef<{ viaje_id: string | null; categoria: string; monto: number; observaciones?: string | null; foto_url?: string | null }> = {
   tipo: "viaje.gasto",
@@ -266,4 +283,4 @@ const pagosRendir: HandlerDef<{ efectivo_declarado?: number; observaciones?: str
   },
 }
 
-export const HANDLERS_CHOFER: HandlerDef[] = [viajeIniciar, viajeParada, viajeCobrar, viajeCobroAnular, viajeDevolucion, viajeGasto, viajeFinalizar, pagosRendir]
+export const HANDLERS_CHOFER: HandlerDef[] = [viajeIniciar, viajeParada, viajeCobrar, viajeCobroAnular, viajeDevolucion, viajeDevolucionEditar, viajeGasto, viajeFinalizar, pagosRendir]

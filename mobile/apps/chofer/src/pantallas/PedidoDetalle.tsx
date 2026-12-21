@@ -24,7 +24,7 @@ export function HojaPedido({ viajeId, clienteId, pedidoId, onCerrar, mostrar }: 
   const { viaje } = useViaje(viajeId)
   const pdf = usePdf(mostrar)
   const dev = useDevolucionCliente(viajeId, clienteId)
-  const hojaDev = useHojaDevolucion()
+  const hojaDev = useHojaDevolucion(dev)
 
   const ped = data?.cobro?.pedidos.find((p) => p.id === pedidoId)
   const numero = ped?.numero_pedido ?? (data?.pedido?.id === pedidoId ? data.pedido.numero : "")

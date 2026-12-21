@@ -311,7 +311,7 @@ export const TEXTO_PARADA_REABIERTA = "La parada era \"NO ENTREGAR SIN COBRAR\":
 export function avisosParadaReabierta(items: Array<Pick<ItemOutbox, "key" | "tipo" | "estado" | "resultado" | "etiqueta">>, vistos: Iterable<string>) {
   const v = new Set(vistos)
   return items
-    .filter((it) => it.tipo === "viaje.cobro_anular" && it.estado === "enviado" && !v.has(it.key) && !!(it.resultado as { parada_reabierta?: boolean } | null)?.parada_reabierta)
+    .filter((it) => (it.tipo === "viaje.cobro_anular" || it.tipo === "viaje.devolucion_editar") && it.estado === "enviado" && !v.has(it.key) && !!(it.resultado as { parada_reabierta?: boolean } | null)?.parada_reabierta)
     .map((it) => ({ key: it.key, etiqueta: it.etiqueta, mensaje: String((it.resultado as { mensaje?: string }).mensaje || TEXTO_PARADA_REABIERTA) }))
 }
 export function AvisosAnulacion() {

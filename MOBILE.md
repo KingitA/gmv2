@@ -1994,6 +1994,16 @@ Detalle en `docs/PENDIENTES-APPS-SALIDA.md`, sección "Segunda prueba integral (
 - Teclado: lo maneja el core (`instalarTeclado`, `--gm-teclado`); la app no tiene arreglos propios
   aparte de "Enter cierra el teclado" (`useEnterCierraTeclado`), que el core no hace.
 
+### v0.3.17 (21/12/2026): corregir una devolución ya registrada (pedido de Juan)
+
+Con el viaje abierto, cada artículo de una devolución registrada se cambia (tocarlo, o volver a deslizarlo/buscarlo/escanearlo) o se quita (×). Operación `viaje.devolucion_editar` → `PATCH /api/chofer/viaje/[id]/devolucion/[devolucionId]` (`lib/viajes/devolucion-editar.ts`).
+
+- **Es el estado FINAL del artículo** (`item` o `null`): reenviarla es inocuo. Sin señal va en la cola detrás del alta (el id lo genera el equipo).
+- **No se puede** si ya se descontó en un cobro (primero anular el cobro), si depósito ya la revisó o si el viaje se cerró. La app dice por qué (`trabaParaCorregir`) y el servidor lo vuelve a controlar.
+- **Quitar el último artículo no borra la devolución**: queda `rechazado` con `MOTIVO_QUITADA` y la app no la muestra. `numero_devolucion` es UNIQUE y las altas de oficina y mostrador numeran contando filas: borrar una las haría chocar.
+- Si al quitarla una parada "NO ENTREGAR SIN COBRAR" ya cerrada deja de cumplir, vuelve a pendiente (`lib/viajes/reabrir-parada.ts`, compartido con anular un cobro).
+- El alta del chofer ahora numera con el último + 1 y reintenta (= vendedor).
+
 ### v0.3.16 (21/12/2026): devolver desde el pedido, buscar y escanear, Cobrar en la lista (pedido de Juan)
 - **Lista del viaje**: "💵 Cobrar" al lado de "✔ Confirmar parada" (con anticipado bloqueado ya lo trae su aviso).
 - **Modal de devolución** (`DevolucionHoja.tsx`): cantidad (vacía; "Todas (n)" en lo del pedido), precio, condición y motivo, los dos obligatorios. Se abre deslizando el renglón, buscando o **escaneando** (`useLector`). La pantalla y el botón "Devolución" no existen más.

@@ -190,7 +190,7 @@ function filaCliente(viajeId, clienteId) {
   const artDe = (id) => S.f.articulos.find((a) => a.id === id)
   const pend = compsDe(clienteId).filter((k) => k.saldo_pendiente > 0).map(({ id, tipo_comprobante, numero_comprobante, fecha, total_factura, saldo_pendiente }) => ({ id, tipo_comprobante, numero_comprobante, fecha, total_factura, saldo_pendiente }))
   const pagos = pagosVivos(viajeId, clienteId).map((p) => ({ id: p.id, monto: p.monto, estado: p.estado, created_at: p.created_at, idempotency_key: p.idempotency_key || null }))
-  const devs = S.devoluciones.filter((d) => d.viaje_id === viajeId && d.cliente_id === clienteId).map((d) => ({ id: d.id, numero_devolucion: d.numero_devolucion, monto_total: d.monto_total, valor_cobro: r2(d.items.reduce((s, i) => s + valorItem(i), 0)), aplica_10: false, estado: d.estado, devoluciones_detalle: d.items.map((i, n) => ({ id: `${d.id}:${n}`, valor: valorItem(i), comprobante_venta_id: i.origen_comp?.comprobante_venta_id || null, estado_renglon: null, articulo_id: i.articulo_id, cantidad: i.cantidad, precio_venta_original: i.precio_venta_original, motivo: i.motivo, condicion: i.condicion, articulos: { sku: artDe(i.articulo_id)?.sku, descripcion: artDe(i.articulo_id)?.descripcion } })) }))
+  const devs = S.devoluciones.filter((d) => d.viaje_id === viajeId && d.cliente_id === clienteId).map((d) => ({ id: d.id, numero_devolucion: d.numero_devolucion, pedido_id: d.pedido_id, monto_total: d.monto_total, valor_descontado: d.descontada ? r2(d.items.reduce((s, i) => s + valorItem(i), 0)) : 0, valor_cobro: d.descontada ? 0 : r2(d.items.reduce((s, i) => s + valorItem(i), 0)), aplica_10: false, estado: d.estado, devoluciones_detalle: d.items.map((i, n) => ({ id: `${d.id}:${n}`, valor: valorItem(i), comprobante_venta_id: i.origen_comp?.comprobante_venta_id || null, estado_renglon: null, articulo_id: i.articulo_id, cantidad: i.cantidad, precio_venta_original: i.precio_venta_original, motivo: i.motivo, condicion: i.condicion, articulos: { sku: artDe(i.articulo_id)?.sku, descripcion: artDe(i.articulo_id)?.descripcion } })) }))
   const totalDev = r2(devs.reduce((s, d) => s + d.monto_total, 0)), totalCob = r2(pagos.reduce((s, p) => s + p.monto, 0))
   const devolvible = []
   for (const p of S.pedidos.filter((x) => x.cliente_id === clienteId && x.viaje_id === viajeId)) {
@@ -370,7 +370,7 @@ const HANDLERS = {
     if (pago.detalles.length) S.pagos.push(pago)
     for (const i of recortadas) { const k = S.comprobantes.find((c) => c.id === i.comprobante_id); k.saldo_pendiente = r2(k.saldo_pendiente - i.monto_imputado); k.estado_pago = k.saldo_pendiente <= 0.009 ? "pagado" : "parcial" }
     for (const pid of (p.pedidos_contado || []).filter((id) => !anticipos || anticipos.some((a) => a.pedido_id === id))) { const ped = S.pedidos.find((x) => x.id === pid); if (ped) { ped.pago_contado_10 = true; ped.anticipo_pago_id = pago.id } }
-    for (const did of p.devolucion_ids || []) { const d = S.devoluciones.find((x) => x.id === did); if (d) d.descontada = true }
+    for (const did of p.devolucion_ids || []) { const d = S.devoluciones.find((x) => x.id === did); if (d) d.descontada = pago.id }
     // P2-33 (Juan 28/10): cobrar NO cierra la parada (la confirma el chofer). Pedido al servidor:
     // sacar el cierre de app/api/chofer/viaje/[id]/cobro/route.ts.
     const extras = []
@@ -398,6 +398,7 @@ const HANDLERS = {
       if (deja && !enCurso) throw new Rechazo("La parada era \"NO ENTREGAR SIN COBRAR\" y se cerró como entregada con este cobro, y el viaje ya terminó: no se puede anular el cobro. Avisá a la oficina.")
       if (deja) { Object.assign(pa, { estado: "pendiente", bultos_entregados: null, motivo_no_cobro: null, motivo_no_entrega: null, resuelto_at: null }); reabierta = true }
       pago.estado = "anulado"
+      for (const d of S.devoluciones) if (d.descontada === pago.id) d.descontada = false
       for (const i of pago.imputaciones) { const k = S.comprobantes.find((c) => c.id === i.comprobante_id); if (k) { k.saldo_pendiente = r2(k.saldo_pendiente + i.monto_imputado); k.estado_pago = k.saldo_pendiente >= k.total_factura - 0.009 ? "pendiente" : "parcial" } }
       for (const ped of S.pedidos) if (ped.anticipo_pago_id === pago.id) { ped.anticipo_pago_id = null; ped.pago_contado_10 = false }
     }
@@ -435,6 +436,23 @@ const HANDLERS = {
     }
     d.altas++
     return { success: true, devolucion_id: d.id, numero_devolucion: d.numero_devolucion, monto_total: d.monto_total, replica: [parcheViaje(v.id), parcheClientes(v.id, [p.cliente_id])] }
+  },
+  // = lib/viajes/devolucion-editar.ts (acá la que queda vacía se borra: el mock numera con un contador)
+  "viaje.devolucion_editar": (u, p) => {
+    const v = tripulante(p.viaje_id)
+    const replica = () => ({ success: true, replica: [parcheViaje(v.id), parcheClientes(v.id, [p.cliente_id])] })
+    if (!["despachado", "en_curso"].includes(v.estado)) throw new Rechazo("El viaje ya se cerró: la devolución la corrige la oficina.")
+    const d = S.devoluciones.find((x) => x.id === p.devolucion_id)
+    if (!d) { if (!p.item) return replica(); throw new Rechazo("Esa devolución ya no existe: cargala de nuevo.") }
+    if (d.estado !== "pendiente") throw new Rechazo("Depósito ya revisó la devolución: no se puede cambiar desde la app.")
+    if (d.descontada) throw new Rechazo(`La devolución ${d.numero_devolucion} ya se descontó en un cobro: anulá ese cobro y después corregila.`)
+    const lugar = d.items.findIndex((i) => i.articulo_id === p.articulo_id)
+    d.items = d.items.filter((i) => i.articulo_id !== p.articulo_id)
+    if (p.item) d.items.splice(lugar < 0 ? d.items.length : lugar, 0, p.item)
+    d.monto_total = r2(d.items.reduce((s, i) => s + Number(i.cantidad) * Number(i.precio_venta_original), 0))
+    d.ediciones = (d.ediciones || 0) + 1
+    if (!d.items.length) S.devoluciones = S.devoluciones.filter((x) => x !== d)
+    return replica()
   },
   "viaje.gasto": (u, p, m) => {
     const cat = ["nafta", "hotel", "peon", "cubierta", "peaje", "comida", "otro"].includes(p.categoria) ? p.categoria : "otro"

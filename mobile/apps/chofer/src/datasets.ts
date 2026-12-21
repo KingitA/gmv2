@@ -218,10 +218,16 @@ export interface DevolucionRow {
   valor_cobro?: number
   /** La factura de origen ya tenía el 10 % contado (el valor ya viene neto). Falta en réplicas viejas. */
   aplica_10?: boolean
+  /** Lo ya descontado en cobros registrados: con algo descontado no se corrige (primero se anula el cobro) */
+  valor_descontado?: number
+  /** Pedido contra el que se registró. Falta en réplicas viejas */
+  pedido_id?: string | null
   estado: string
   devoluciones_detalle?: Array<{ id: string; articulo_id: string; cantidad: number; precio_venta_original: number; motivo: string; condicion: string; /** Lo que descuenta este renglón (con IVA, percepciones y 10 %). Falta en réplicas viejas */ valor?: number; comprobante_venta_id?: string | null; estado_renglon?: string | null; bonificado_contado?: boolean | null; articulos?: { sku: string | null; descripcion: string } | null }>
   /** Registrada en este equipo y todavía sin enviar */
   local?: boolean
+  /** Corregida en este equipo y todavía sin enviar */
+  editada?: boolean
 }
 export interface PagoRegistrado {
   id: string
@@ -458,6 +464,18 @@ export interface OpDevolucion {
   items: ItemDevolucion[]
   /** Valor con la regla única (valorDevolucion: −10 % si la factura fue contado): lo que el overlay descuenta mientras no sincroniza. El servidor lo ignora y lo recalcula. */
   valor_estimado?: number
+}
+/** Cambia (item) o quita (null) un artículo de una devolución ya registrada. Es el estado FINAL del artículo: reenviarla es inocuo. */
+export interface OpDevolucionEditar {
+  viaje_id: string
+  cliente_id: string
+  devolucion_id: string
+  articulo_id: string
+  item: ItemDevolucion | null
+  /** Solo para el equipo (el servidor los ignora): cómo estaba y cuánto descontaba, para el tope y los totales sin señal */
+  antes: Array<{ articulo_id: string; cantidad: number; comprobante_venta_id: string | null }>
+  valor_antes: number
+  valor_despues: number
 }
 export interface OpParada { viaje_id: string; parada_id: string; cliente_id: string; estado: string; bultos_entregados?: number; motivo_no_entrega?: string; motivo_no_cobro?: string }
 export interface OpGasto { viaje_id: string | null; viaje_nombre?: string; categoria: string; monto: number; observaciones: string | null; foto_url: string | null }
