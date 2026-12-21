@@ -3,6 +3,10 @@
 Formato: una sección por versión publicada (la agrega `npm run build:apks` con el
 texto de `--notas`). Más nueva arriba.
 
+## v0.3.17 (versionCode 25) — 2026-12-21
+
+- Con el viaje abierto podés cambiar o quitar artículos de una devolución ya registrada: tocá el artículo para cambiarlo, × para quitarlo.
+
 ## v0.3.16 (versionCode 24) — 2026-12-21
 
 - Botón Cobrar en la lista del viaje. Devolver desde el pedido: deslizá, buscá o escaneá un artículo y cargá cantidad, condición y motivo. Las devoluciones quedan agrupadas arriba.
