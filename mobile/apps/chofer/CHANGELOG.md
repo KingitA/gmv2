@@ -3,6 +3,10 @@
 Formato: una sección por versión publicada (la agrega `npm run build:apks` con el
 texto de `--notas`). Más nueva arriba.
 
+## v0.3.16 (versionCode 24) — 2026-12-21
+
+- Botón Cobrar en la lista del viaje. Devolver desde el pedido: deslizá, buscá o escaneá un artículo y cargá cantidad, condición y motivo. Las devoluciones quedan agrupadas arriba.
+
 ## v0.3.15 (versionCode 23) — 2026-12-14
 
 - Inicio nuevo con Mis viajes (calendario, próximos y anteriores) y Pagos: ingresar un pago fuera de un viaje, ver la cuenta del cliente. Una sola billetera: se rinde todo junto al cerrar el viaje o, sin viaje, desde la billetera
