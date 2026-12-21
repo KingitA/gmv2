@@ -1,8 +1,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { NextResponse } from "next/server"
 import { requireVendedor } from "@/lib/vendedor/session"
-import { fetchAllRows } from "@/lib/supabase/fetch-all"
-import { memoCompartido } from "@/lib/memo-compartido"
+import { ventasPorArticulo } from "@/lib/vendedor/catalogo-servidor"
 
 // GET /api/vendedor/articulos-ventas
 // Mapa articulo_id → unidades vendidas (últimos 180 días) para "ordenar por
@@ -15,19 +14,13 @@ export async function GET() {
 
   try {
     const supabase = await createClient()
-    let rows: any[] = []
+    let ventas: Record<string, number>
     try {
-      // P2-49: igual para todos y se recalcula de noche (20261029e): 30 min alcanza
-      rows = await memoCompartido("vendedor:ventas", 30 * 60_000, () => fetchAllRows(
-        () => supabase.from("v_articulos_ventas").select("articulo_id, unidades_180d, pedidos_180d"),
-        "articulo_id"
-      ))
+      ventas = await ventasPorArticulo(supabase)
     } catch (e: any) {
       console.warn("[vendedor] v_articulos_ventas no disponible:", e?.message)
       return NextResponse.json({ ventas: {}, disponible: false })
     }
-    const ventas: Record<string, number> = {}
-    for (const r of rows) ventas[r.articulo_id] = Number(r.unidades_180d) || 0
     return NextResponse.json({ ventas, disponible: true })
   } catch (error: any) {
     console.error("[vendedor] Error en GET /api/vendedor/articulos-ventas:", error)

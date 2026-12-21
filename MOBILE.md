@@ -545,7 +545,7 @@ de cada route (introspección de la base bloqueada en esta sesión; verificar).
 **Sesión Vendedor** (retrocompatibles; la web `/vendedor` usa las mismas funciones y devuelve lo mismo):
 - `lib/vendedor/{ficha-cliente,detalle-pedido,bonificaciones,comprados,habituales,comisiones-detalle}.ts`:
   lógica extraída de las routes (la route llama a la misma función). `lib/vendedor/isomorfico.ts`
-  = frontera de lo que importa la app (`@gm/vendedor`: orden de listados, búsqueda local, estados).
+  = frontera de lo que importa la app (`@gm/vendedor`: orden de listados, búsqueda local, estados; desde 16/12 también pasos de cantidad, árbol y colores del catálogo, compartidos con el mostrador del ERP: docs/PEDIDOS-MOSTRADOR.md).
 - `lib/mobile/sync/vendedor.ts` (8 datasets), `lib/mobile/outbox/vendedor.ts` (12 handlers),
   `lib/mobile/contexto-captura.ts` (precios a la captura; ver §18), `lib/mobile/uuid.ts`.
 - `lib/actions/pedidos.ts`: sus 6 helpers de LECTURA de insumos consultan `capturaActual()`.

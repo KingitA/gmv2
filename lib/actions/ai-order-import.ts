@@ -49,6 +49,8 @@ export type ParsedItem = {
     cantidadLeida?: number
     /** Fracción del artículo cuando subió la cantidad (cantidadLeida → quantity) */
     fraccionAplicada?: number
+    /** Pedido en bultos: unidades escritas a mano en la revisión (lib/pedidos/bultos-importacion.ts) */
+    unidadesAMano?: number | null
 }
 
 export type ParseResult = {

@@ -126,6 +126,8 @@ export const PERMISOS = {
    * sube fotos por /api/recepciones/[id]/ocr (permiso documentos_recepcion).
    */
   compras: ["admin", "administrativo"],
+  /** Levantar un pedido en el mostrador / oficina: catálogo, precios del cliente y borradores (16/12/2026) */
+  tomar_pedidos: ["admin", "administrativo", "mostrador"],
 } as const satisfies Record<string, readonly string[]>
 
 export type Permiso = keyof typeof PERMISOS

@@ -23,7 +23,7 @@ type Cliente = {
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onAddToQueue: (clienteId: string, clienteNombre: string, files: File[], overrides?: PedidoOverrides, observaciones?: string) => void
+  onAddToQueue: (clienteId: string, clienteNombre: string, files: File[], overrides?: PedidoOverrides, observaciones?: string, enBultos?: boolean) => void
 }
 
 // Importación de pedidos (xlsx / imagen / pdf / eml): archivos + cliente +
@@ -40,6 +40,8 @@ export function NuevoPedidoDialog({ open, onOpenChange, onAddToQueue }: Props) {
   const [error, setError]       = useState<string | null>(null)
   // Escrita a mano: viaja con el pedido igual que la del vendedor (va al pie de los comprobantes)
   const [observaciones, setObservaciones] = useState("")
+  // Las cantidades del archivo son bultos: cada una se multiplica por el bulto del artículo
+  const [enBultos, setEnBultos] = useState(false)
 
   const cond = useCondicionesPedido(cliente?.id)
   const clienteNombre = cliente?.nombre_razon_social || cliente?.razon_social || ""
@@ -86,6 +88,7 @@ export function NuevoPedidoDialog({ open, onOpenChange, onAddToQueue }: Props) {
     setFiles([])
     setCliente(null)
     setObservaciones("")
+    setEnBultos(false)
     setQuery("")
     setResults([])
     setShowDrop(false)
@@ -99,7 +102,7 @@ export function NuevoPedidoDialog({ open, onOpenChange, onAddToQueue }: Props) {
     try {
       // "Guardar en la ficha": se guarda antes de encolar (el pedido congela la ficha nueva)
       await cond.guardarFichaSiCorresponde()
-      onAddToQueue(cliente.id, clienteNombre, files, cond.condiciones() as PedidoOverrides, observaciones)
+      onAddToQueue(cliente.id, clienteNombre, files, cond.condiciones() as PedidoOverrides, observaciones, enBultos)
       reset()
       onOpenChange(false)
     } catch (e: any) {
@@ -159,6 +162,19 @@ export function NuevoPedidoDialog({ open, onOpenChange, onAddToQueue }: Props) {
               </div>
             )}
           </div>
+
+          {/* ── ¿En bultos? (Juan 16/12/2026) ─────────────────────────────── */}
+          <label className={`flex items-start gap-3 rounded-lg border px-3 py-2.5 cursor-pointer ${enBultos ? "border-indigo-300 bg-indigo-50" : "border-slate-200 hover:bg-slate-50"}`}>
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-indigo-600" checked={enBultos} onChange={e => setEnBultos(e.target.checked)} />
+            <span>
+              <span className="block text-sm font-semibold text-slate-800">El pedido está expresado en bultos</span>
+              <span className="block text-xs text-slate-500">
+                {enBultos
+                  ? "Cada cantidad del archivo se multiplica por las unidades que trae el bulto del artículo (1 con bulto de 120 = 120 unidades)."
+                  : "Sin tildar, las cantidades del archivo son unidades."}
+              </span>
+            </span>
+          </label>
 
           {/* ── Cliente ────────────────────────────────────────────────────── */}
           <div>
