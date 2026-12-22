@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { NextRequest, NextResponse } from "next/server"
 import { requireAuth } from "@/lib/auth"
 import { prepararRenglonesDevolucion } from "@/lib/cobranzas/origen-devolucion"
+import { insertarDevolucionNumerada } from "@/lib/cobranzas/alta-devolucion"
 import { CODIGO_TOPE_DEVOLUCION, excedeTopeDevolucion, esErrorTopeDevolucion, mensajeErrorTopeDevolucion } from "@/lib/cobranzas/tope-devolucion"
 
 /**
@@ -34,7 +35,7 @@ export async function POST(request: NextRequest) {
 
     // Cada renglón contra su comprobante de origen y, si está facturado en el
     // sistema, al precio facturado (regla del dueño 21/10/2026)
-    items = await prepararRenglonesDevolucion(supabase, cliente_id, items, { pedidoId: pedido_id })
+    items = await prepararRenglonesDevolucion(supabase, cliente_id, items, { pedidoId: pedido_id })
 
 
     // Tope en el servidor: no devolver más de lo vendido en el comprobante de origen (#25)
@@ -48,28 +49,18 @@ export async function POST(request: NextRequest) {
       0
     )
 
-    const { count } = await supabase
-      .from("devoluciones")
-      .select("*", { count: "exact", head: true })
-    const numeroDevolucion = `DEV-${String((count || 0) + 1).padStart(5, "0")}`
-
-    const { data: devolucion, error: devError } = await supabase
-      .from("devoluciones")
-      .insert({
-        numero_devolucion: numeroDevolucion,
-        cliente_id,
-        vendedor_id: null,
-        creado_por: auth.user.id,
-        pedido_id: pedido_id || null,
-        viaje_id: null,
-        retira_viajante: false,
-        observaciones: observaciones ? `Mostrador — ${observaciones}` : "Devolución en mostrador",
-        estado: "pendiente",
-        monto_total: montoTotal,
-      })
-      .select("id")
-      .single()
-    if (devError) throw devError
+    const devolucion = await insertarDevolucionNumerada(supabase, {
+      cliente_id,
+      vendedor_id: null,
+      creado_por: auth.user.id,
+      pedido_id: pedido_id || null,
+      viaje_id: null,
+      retira_viajante: false,
+      observaciones: observaciones ? `Mostrador — ${observaciones}` : "Devolución en mostrador",
+      estado: "pendiente",
+      monto_total: montoTotal,
+    }, "id, numero_devolucion")
+    const numeroDevolucion = devolucion.numero_devolucion
 
     const itemsInsert = (items as any[]).map((item) => ({
       devolucion_id: devolucion.id,
