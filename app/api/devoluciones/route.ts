@@ -3,6 +3,7 @@ import { type NextRequest, NextResponse } from "next/server"
 import { requireAuth } from '@/lib/auth'
 import { valorarDevoluciones } from "@/lib/cobranzas/valorar-devoluciones"
 import { prepararRenglonesDevolucion } from "@/lib/cobranzas/origen-devolucion"
+import { insertarDevolucionNumerada } from "@/lib/cobranzas/alta-devolucion"
 import { CODIGO_TOPE_DEVOLUCION, excedeTopeDevolucion, esErrorTopeDevolucion, mensajeErrorTopeDevolucion } from "@/lib/cobranzas/tope-devolucion"
 import { fechaISO, redondear } from "@/lib/formato"
 import { NUMERO_RESPALDO_DEVOLUCION, textoAvisoRespaldo, type CompraDelArticulo } from "@/lib/cobranzas/respaldo-devolucion"
@@ -205,31 +206,17 @@ export async function POST(request: NextRequest) {
     // Calcular monto total
     const montoTotal = items.reduce((sum: number, item: any) => sum + item.cantidad * item.precio_venta_original, 0)
 
-    // Generar número de devolución
-    const { count } = await supabase
-      .from("devoluciones")
-      .select("*", { count: "exact", head: true })
-
-    const numeroDevolucion = `DEV-${String((count || 0) + 1).padStart(5, "0")}`
-
     // Crear devolución en estado pendiente
-    const { data: devolucion, error: devolucionError } = await supabase
-      .from("devoluciones")
-      .insert({
-        numero_devolucion: numeroDevolucion,
-        cliente_id,
-        vendedor_id,
-        pedido_id,
-        viaje_id,
-        retira_viajante: retira_viajante || false,
-        observaciones,
-        estado: "pendiente",
-        monto_total: montoTotal,
-      })
-      .select()
-      .single()
-
-    if (devolucionError) throw devolucionError
+    const devolucion = await insertarDevolucionNumerada(supabase, {
+      cliente_id,
+      vendedor_id,
+      pedido_id,
+      viaje_id,
+      retira_viajante: retira_viajante || false,
+      observaciones,
+      estado: "pendiente",
+      monto_total: montoTotal,
+    })
 
     // Crear items de devolución
     const itemsConDevolucionId = items.map((item: any) => ({
@@ -258,7 +245,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       devolucion,
-      numero_devolucion: numeroDevolucion,
+      numero_devolucion: devolucion.numero_devolucion,
       mensaje: "Devolución registrada. Pendiente de aprobación desde ERP.",
       monto_total: montoTotal,
     })
