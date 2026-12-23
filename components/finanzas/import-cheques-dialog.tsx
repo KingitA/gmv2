@@ -157,10 +157,13 @@ export function ImportChequesDialog({
         if (!file) return
         try {
             const buffer = await file.arrayBuffer()
-            // CSV: se lee como texto plano (raw) y fechas/montos se parsean en formato
-            // argentino; con cellDates SheetJS tomaba "05/03" como mm/dd.
-            const esCsv = /\.(csv|txt)$/i.test(file.name) || file.type === "text/csv"
-            const wb = XLSX.read(buffer, { type: "array", cellDates: false, raw: esCsv })
+            // Archivos de texto (.csv, .txt, .chr del sistema viejo): se leen como texto
+            // plano (raw) y fechas/montos se parsean en formato argentino; si no, SheetJS
+            // toma "12/01" como mm/dd. Se decide por el contenido y no por la extensión:
+            // un .xlsx empieza con "PK" y un .xls con D0 CF.
+            const b = new Uint8Array(buffer)
+            const esExcel = (b[0] === 0x50 && b[1] === 0x4b) || (b[0] === 0xd0 && b[1] === 0xcf)
+            const wb = XLSX.read(buffer, { type: "array", cellDates: false, raw: !esExcel })
             const ws = wb.Sheets[wb.SheetNames[0]]
             const data: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" })
             setUltimaData(data)
@@ -261,9 +264,9 @@ export function ImportChequesDialog({
                                 onClick={() => fileRef.current?.click()}
                             >
                                 <Upload className="h-4 w-4" />
-                                <span className="truncate">{archivo || "Elegir .xlsx / .xls / .csv"}</span>
+                                <span className="truncate">{archivo || "Elegir .xlsx / .xls / .csv / .chr"}</span>
                             </Button>
-                            <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleFile} />
+                            <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv,.txt,.chr" className="hidden" onChange={handleFile} />
                         </div>
                     </div>
                     <p className="text-xs text-muted-foreground">
